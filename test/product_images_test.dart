@@ -1,5 +1,6 @@
 import 'dart:ui' show PointerDeviceKind;
 
+import 'package:desapego_pmmg/main.dart';
 import 'package:desapego_pmmg/product_images.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -11,7 +12,9 @@ Finder _position(int index, int count) => find.byWidgetPredicate(
 void main() {
   late int loads, taps;
 
-  Widget carousel({bool adaptHeight = false, bool fail = false}) => MaterialApp(
+  Widget carousel(
+          {bool adaptHeight = false, bool fail = false, bool arrows = false}) =>
+      MaterialApp(
         home: Scaffold(
           body: Align(
             alignment: Alignment.topCenter,
@@ -23,6 +26,7 @@ void main() {
                   cover: ProductPhoto('', 2),
                   count: 3,
                   adaptHeight: adaptHeight,
+                  showArrows: arrows,
                   fallback: const ColoredBox(color: Colors.grey),
                   loadExtras: () async {
                     loads++;
@@ -43,6 +47,50 @@ void main() {
     await tester.drag(find.byType(PageView), Offset(dx, 0), kind: kind);
     await tester.pumpAndSettle();
   }
+
+  testWidgets('setas passam e voltam, sem parar nas pontas', (tester) async {
+    await tester.pumpWidget(carousel(adaptHeight: true, arrows: true));
+    await tester.pumpAndSettle();
+    Future<void> press(String tooltip, int photo) async {
+      await tester.tap(find.byTooltip(tooltip));
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel('Foto $photo de 3'), findsOneWidget);
+    }
+
+    await press('Foto anterior', 3);
+    await press('Próxima foto', 1);
+    await press('Próxima foto', 2);
+    await press('Próxima foto', 3);
+    await press('Próxima foto', 1);
+    expect(taps, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('setas só no modal e em telas largas', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    const product = Product(
+        id: '1',
+        title: 'Teste',
+        category: 'Outros',
+        price: 1,
+        city: '',
+        ownerId: '1',
+        imageCount: 3);
+    Future<void> check(double width, Widget child, Matcher matcher) async {
+      tester.view.physicalSize = Size(width, 900);
+      await tester.pumpWidget(MaterialApp(
+          home: Scaffold(body: SizedBox(width: 380, child: child))));
+      expect(find.byTooltip('Próxima foto'), matcher);
+      expect(find.byTooltip('Foto anterior'), matcher);
+      await tester.pumpWidget(const SizedBox());
+    }
+
+    const modal = ProductImageFrame(product: product, adaptHeight: true);
+    await check(1280, modal, findsOneWidget);
+    await check(390, modal, findsNothing);
+    await check(1280, const ProductImageFrame(product: product), findsNothing);
+  });
 
   testWidgets('é infinito nos dois sentidos', (tester) async {
     await tester.pumpWidget(carousel());

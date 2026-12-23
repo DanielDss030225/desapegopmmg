@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:convert';
 import 'dart:ui' as ui;
 
@@ -73,6 +74,7 @@ class PhotoCarousel extends StatefulWidget {
       required this.loadExtras,
       required this.fallback,
       this.adaptHeight = false,
+      this.showArrows = false,
       super.key});
   final ProductPhoto cover;
   final int count;
@@ -81,6 +83,9 @@ class PhotoCarousel extends StatefulWidget {
 
   /// Ajusta a altura à foto exibida. Sem isso, mantém a proporção da capa.
   final bool adaptHeight;
+
+  /// Setas para passar e voltar as fotos com o mouse.
+  final bool showArrows;
 
   @override
   State<PhotoCarousel> createState() => _PhotoCarouselState();
@@ -152,11 +157,12 @@ class _PhotoCarouselState extends State<PhotoCarousel> {
         builder: (context, constraints) {
           final photo = widget.adaptHeight ? _photo(_index) : null;
           final ratio = (photo ?? widget.cover).ratio.clamp(.4, 3.0);
+          final height = constraints.maxWidth / ratio;
           return AnimatedContainer(
             duration: const Duration(milliseconds: 220),
             curve: Curves.easeOut,
             width: constraints.maxWidth,
-            height: constraints.maxWidth / ratio,
+            height: height,
             child: Stack(fit: StackFit.expand, children: [
               ScrollConfiguration(
                 // Na web, o padrão não permite arrastar com o mouse.
@@ -171,10 +177,39 @@ class _PhotoCarouselState extends State<PhotoCarousel> {
                 ),
               ),
               Positioned(left: 0, right: 0, bottom: 9, child: _dots()),
+              if (widget.showArrows) ...[
+                _arrow(context, height, next: false),
+                _arrow(context, height, next: true),
+              ],
             ]),
           );
         },
       );
+
+  Widget _arrow(BuildContext context, double height, {required bool next}) {
+    const size = 44.0, duration = Duration(milliseconds: 280);
+    // No meio da foto, mas sempre à vista quando ela é mais alta que a tela.
+    final center = math.min(height / 2, MediaQuery.sizeOf(context).height * .4);
+    return Positioned(
+      top: center - size / 2,
+      left: next ? null : 12,
+      right: next ? 12 : null,
+      child: IconButton(
+        tooltip: next ? 'Próxima foto' : 'Foto anterior',
+        onPressed: () => next
+            ? _controller.nextPage(duration: duration, curve: Curves.easeOut)
+            : _controller.previousPage(
+                duration: duration, curve: Curves.easeOut),
+        style: IconButton.styleFrom(
+            backgroundColor: Colors.white.withValues(alpha: .92),
+            foregroundColor: const Color(0xFF151412),
+            elevation: 3,
+            shadowColor: Colors.black54,
+            fixedSize: const Size.square(size)),
+        icon: Icon(next ? Icons.chevron_right : Icons.chevron_left, size: 28),
+      ),
+    );
+  }
 
   Widget _dots() => IgnorePointer(
         child: Semantics(

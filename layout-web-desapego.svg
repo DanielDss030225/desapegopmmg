@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1000" viewBox="0 0 1440 1000">
+  <defs>
+    <linearGradient id="paper" x2="0" y2="1"><stop stop-color="#fbf9f2"/><stop offset="1" stop-color="#f2efe4"/></linearGradient>
+    <linearGradient id="hero" x2="1" y2="1"><stop stop-color="#eee8d6"/><stop offset="1" stop-color="#d8cda7"/></linearGradient>
+    <linearGradient id="bikebg" x2="1" y2="1"><stop stop-color="#c7d2c4"/><stop offset="1" stop-color="#8fa294"/></linearGradient>
+    <linearGradient id="chairbg" x2="1" y2="1"><stop stop-color="#e8ded0"/><stop offset="1" stop-color="#c1a98c"/></linearGradient>
+    <linearGradient id="phonebg" x2="1" y2="1"><stop stop-color="#cbd3d7"/><stop offset="1" stop-color="#879ba3"/></linearGradient>
+    <linearGradient id="bookbg" x2="1" y2="1"><stop stop-color="#e4d6bd"/><stop offset="1" stop-color="#aa8b62"/></linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="7" stdDeviation="10" flood-color="#332c1d" flood-opacity=".11"/></filter>
+    <style>
+      .sans{font-family:Inter,Arial,sans-serif}.ink{fill:#201d18}.muted{fill:#777165}.red{fill:#b51f2b}.gold{fill:#8b7840}.line{stroke:#e6e0d2}
+    </style>
+  </defs>
+  <rect width="1440" height="1000" fill="#e7e5e1"/>
+  <!-- browser frame -->
+  <rect x="36" y="28" width="1368" height="944" rx="16" fill="white" filter="url(#shadow)"/>
+  <path d="M52 28h1336a16 16 0 0 1 16 16v48H36V44a16 16 0 0 1 16-16Z" fill="#f6f5f3"/>
+  <circle cx="64" cy="59" r="6" fill="#df8178"/><circle cx="85" cy="59" r="6" fill="#e6c56d"/><circle cx="106" cy="59" r="6" fill="#8eb48e"/>
+  <rect x="218" y="43" width="790" height="32" rx="16" fill="#fff" stroke="#e7e4de"/>
+  <text x="244" y="64" class="sans muted" font-size="13">🔒  desapegapmmg.com.br</text>
+  <text x="1322" y="65" class="sans muted" font-size="17">⋯</text>
+  <!-- header -->
+  <rect x="36" y="92" width="1368" height="92" fill="#fbf9f2"/>
+  <text x="92" y="149" class="sans red" font-size="34" font-weight="800">Desapega</text>
+  <text x="286" y="149" class="sans gold" font-size="34" font-weight="800">PMMG</text>
+  <text x="92" y="169" class="sans muted" font-size="13" letter-spacing="1.5">UM NOVO LAR PARA O QUE VOCÊ JÁ NÃO USA</text>
+  <rect x="425" y="116" width="465" height="48" rx="24" fill="white" stroke="#e6e0d2"/>
+  <circle cx="450" cy="139" r="8" fill="none" stroke="#8b7840" stroke-width="2"/><path d="m456 145 7 7" stroke="#8b7840" stroke-width="2" stroke-linecap="round"/>
+  <text x="476" y="145" class="sans muted" font-size="15">O que você está procurando?</text>
+  <rect x="906" y="116" width="124" height="48" rx="24" fill="#b51f2b"/>
+  <text x="968" y="146" class="sans" fill="white" font-size="14" font-weight="700" text-anchor="middle">Buscar</text>
+  <text x="1082" y="145" class="sans ink" font-size="14">♡  Favoritos</text>
+  <circle cx="1275" cy="139" r="22" fill="#e8e1ca"/><circle cx="1275" cy="133" r="7" fill="#8b7840"/><path d="M1262 150c1-9 25-9 26 0" fill="#8b7840"/>
+  <text x="1310" y="144" class="sans ink" font-size="14" font-weight="600">Meu perfil</text>
+  <path d="M36 184h1368" class="line"/>
+  <!-- hero -->
+  <rect x="88" y="216" width="1264" height="206" rx="24" fill="url(#hero)"/>
+  <circle cx="1197" cy="315" r="100" fill="#c3b687" opacity=".25"/><circle cx="1240" cy="255" r="46" fill="#fff" opacity=".25"/>
+  <text x="132" y="267" class="sans gold" font-size="12" font-weight="700" letter-spacing="2">DESAPEGO COM PROPÓSITO</text>
+  <text x="132" y="318" class="sans ink" font-size="40" font-weight="750">O que não serve mais</text>
+  <text x="132" y="364" class="sans ink" font-size="40" font-weight="750">para você pode fazer</text>
+  <text x="132" y="410" class="sans red" font-size="40" font-weight="750">bem para alguém.</text>
+  <rect x="1005" y="252" width="270" height="124" rx="16" fill="#f8f5ea" opacity=".85"/>
+  <text x="1140" y="296" class="sans gold" font-size="30" text-anchor="middle">↻</text>
+  <text x="1140" y="328" class="sans ink" font-size="17" font-weight="700" text-anchor="middle">Reuse. Compartilhe.</text>
+  <text x="1140" y="351" class="sans muted" font-size="13" text-anchor="middle">Encontre boas oportunidades</text>
+  <!-- category title -->
+  <text x="92" y="475" class="sans ink" font-size="23" font-weight="700">Explore por categoria</text>
+  <text x="1310" y="475" class="sans gold" font-size="14" text-anchor="end">Ver todas  →</text>
+  <!-- categories -->
+  <g class="sans" text-anchor="middle">
+    <rect x="92" y="495" width="183" height="74" rx="20" fill="#fff" stroke="#e6e0d2"/><circle cx="128" cy="532" r="22" fill="#f4e5d7"/><text x="128" y="539" font-size="22" fill="#b51f2b">♧</text><text x="194" y="537" class="ink" font-size="15" font-weight="600">Roupas</text>
+    <rect x="290" y="495" width="183" height="74" rx="20" fill="#fff" stroke="#e6e0d2"/><circle cx="326" cy="532" r="22" fill="#e9e5d5"/><text x="326" y="540" font-size="22" fill="#8b7840">⌂</text><text x="393" y="537" class="ink" font-size="15" font-weight="600">Casa</text>
+    <rect x="488" y="495" width="183" height="74" rx="20" fill="#fff" stroke="#e6e0d2"/><circle cx="524" cy="532" r="22" fill="#e0e9e6"/><text x="524" y="539" font-size="21" fill="#526c63">▣</text><text x="592" y="537" class="ink" font-size="15" font-weight="600">Eletrônicos</text>
+    <rect x="686" y="495" width="183" height="74" rx="20" fill="#fff" stroke="#e6e0d2"/><circle cx="722" cy="532" r="22" fill="#f2e9d5"/><text x="722" y="539" font-size="22" fill="#8b7840">▤</text><text x="789" y="537" class="ink" font-size="15" font-weight="600">Livros</text>
+    <rect x="884" y="495" width="183" height="74" rx="20" fill="#fff" stroke="#e6e0d2"/><circle cx="920" cy="532" r="22" fill="#e5e9dc"/><text x="920" y="540" font-size="21" fill="#526c63">⚙</text><text x="988" y="537" class="ink" font-size="15" font-weight="600">Esportes</text>
+    <rect x="1082" y="495" width="183" height="74" rx="20" fill="#fff" stroke="#e6e0d2"/><circle cx="1118" cy="532" r="22" fill="#f5e2db"/><text x="1118" y="540" font-size="21" fill="#b51f2b">✦</text><text x="1187" y="537" class="ink" font-size="15" font-weight="600">Outros</text>
+  </g>
+  <!-- section heading and filter -->
+  <text x="92" y="628" class="sans ink" font-size="23" font-weight="700">Anúncios recentes</text>
+  <text x="92" y="651" class="sans muted" font-size="14">Achados especiais perto de você</text>
+  <rect x="1050" y="605" width="165" height="42" rx="21" fill="#fff" stroke="#e6e0d2"/><text x="1132" y="631" class="sans ink" font-size="13" text-anchor="middle">Mais recentes  ▾</text>
+  <text x="1310" y="631" class="sans gold" font-size="14" text-anchor="end">Ver todos  →</text>
+  <!-- product cards -->
+  <g filter="url(#shadow)">
+    <rect x="92" y="674" width="286" height="248" rx="18" fill="#fff"/><rect x="92" y="674" width="286" height="151" rx="18" fill="url(#bikebg)"/><path d="M92 799q80-33 142-12t144-9v47H92Z" fill="#6d7c6d" opacity=".33"/>
+    <circle cx="160" cy="778" r="32" fill="none" stroke="#252b27" stroke-width="4"/><circle cx="303" cy="778" r="32" fill="none" stroke="#252b27" stroke-width="4"/><path d="m160 778 50-45 40 45-52 0-20-43h48l28 43m-46-52h13m30 52h30" fill="none" stroke="#384f48" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/><path d="M209 733h26l7 8" fill="none" stroke="#252b27" stroke-width="4"/>
+    <circle cx="346" cy="700" r="17" fill="#fff" opacity=".96"/><text x="346" y="706" class="sans red" font-size="19" text-anchor="middle">♡</text>
+    <text x="111" y="855" class="sans ink" font-size="16" font-weight="700">Bicicleta urbana</text><text x="111" y="883" class="sans red" font-size="19" font-weight="750">R$ 450</text><text x="111" y="905" class="sans muted" font-size="12">⌖  Belo Horizonte, MG  ·  3 km</text>
+  </g>
+  <g filter="url(#shadow)">
+    <rect x="397" y="674" width="286" height="248" rx="18" fill="#fff"/><rect x="397" y="674" width="286" height="151" rx="18" fill="url(#chairbg)"/><path d="M398 796q81-31 145-10t139-12v51H398Z" fill="#9a795c" opacity=".24"/><path d="M463 727q0-15 17-15h69q18 0 18 17v54h-104Z" fill="#677a6c"/><path d="M459 768h112v20H459Zm9 18-10 32m104-32 11 32" fill="none" stroke="#5a4638" stroke-width="9" stroke-linecap="round"/><path d="M536 724h20v37h-20z" fill="#d5c9b7"/><circle cx="651" cy="700" r="17" fill="#fff" opacity=".96"/><text x="651" y="706" class="sans red" font-size="19" text-anchor="middle">♡</text>
+    <text x="416" y="855" class="sans ink" font-size="16" font-weight="700">Poltrona confortável</text><text x="416" y="883" class="sans red" font-size="19" font-weight="750">R$ 120</text><text x="416" y="905" class="sans muted" font-size="12">⌖  Contagem, MG  ·  5 km</text>
+  </g>
+  <g filter="url(#shadow)">
+    <rect x="702" y="674" width="286" height="248" rx="18" fill="#fff"/><rect x="702" y="674" width="286" height="151" rx="18" fill="url(#phonebg)"/><path d="M702 793q74-21 138-5t148-11v48H702Z" fill="#475a63" opacity=".27"/><rect x="806" y="692" width="78" height="121" rx="12" fill="#27343a"/><rect x="812" y="700" width="66" height="102" rx="7" fill="#d6ded9"/><path d="M815 784q26-42 61-16v34h-61Z" fill="#83978a"/><circle cx="845" cy="807" r="2.5" fill="#bbc5c1"/><circle cx="956" cy="700" r="17" fill="#fff" opacity=".96"/><text x="956" y="706" class="sans red" font-size="19" text-anchor="middle">♡</text>
+    <text x="721" y="855" class="sans ink" font-size="16" font-weight="700">Celular em ótimo estado</text><text x="721" y="883" class="sans red" font-size="19" font-weight="750">A combinar</text><text x="721" y="905" class="sans muted" font-size="12">⌖  Belo Horizonte, MG  ·  6 km</text>
+  </g>
+  <g filter="url(#shadow)">
+    <rect x="1007" y="674" width="286" height="248" rx="18" fill="#fff"/><rect x="1007" y="674" width="286" height="151" rx="18" fill="url(#bookbg)"/><path d="M1007 798q78-22 144-9t142-16v52h-286Z" fill="#805f3f" opacity=".3"/><rect x="1075" y="705" width="151" height="95" rx="5" fill="#684b31"/><path d="M1085 718h130v21h-130zm0 31h130v20h-130zm0 30h130v18h-130z" fill="#d6c19b"/><path d="M1090 718v21m14-21v21m20-21v21m31-21v21m18-21v21m-81 10v20m22-20v20m15-20v20m25-20v20m21-20v20m-83 10v18m13-18v18m24-18v18m31-18v18m17-18v18" stroke="#98754e" stroke-width="3"/><circle cx="1260" cy="700" r="17" fill="#fff" opacity=".96"/><text x="1260" y="706" class="sans red" font-size="19" text-anchor="middle">♡</text>
+    <text x="1026" y="855" class="sans ink" font-size="16" font-weight="700">Estante de madeira</text><text x="1026" y="883" class="sans red" font-size="19" font-weight="750">Grátis</text><text x="1026" y="905" class="sans muted" font-size="12">⌖  Betim, MG  ·  8 km</text>
+  </g>
+  <text x="720" y="954" class="sans muted" font-size="12" text-anchor="middle">DESAPEGA PMMG  ·  COMPRE, VENDA E COMPARTILHE COM A COMUNIDADE</text>
+</svg>

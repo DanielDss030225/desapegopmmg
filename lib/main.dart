@@ -17,8 +17,10 @@ import 'city_field.dart';
 import 'layout.dart';
 import 'lazy_masonry_grid.dart';
 import 'municipios_mg.dart';
+import 'notifications.dart';
 import 'product_feed.dart';
 import 'product_images.dart';
+import 'side_panel.dart';
 import 'skeleton.dart';
 import 'whatsapp_text.dart';
 
@@ -502,6 +504,66 @@ class _MainShellState extends State<MainShell> {
   // O mesmo, mas só para o catálogo.
   int _catalogVisits = 0;
   final _header = GlobalKey<AppHeaderState>();
+  late final NotificationCenter _notifications;
+  OverlayEntry? _banner;
+
+  @override
+  void initState() {
+    super.initState();
+    final seen = FirebaseDatabase.instance
+        .ref('users/${widget.userId}/notificationsSeenAt');
+    _notifications = NotificationCenter(
+      userId: widget.userId,
+      notifications: FirebaseDatabase.instance
+          .ref('notifications')
+          .orderByChild('createdAt')
+          .limitToLast(notificationsLimit)
+          .onValue
+          .map((event) => [
+                for (final child in event.snapshot.children)
+                  if (child.value case final Map data)
+                    AppNotification.fromMap(child.key ?? '', data)
+              ]),
+      seenAt: seen.onValue
+          .map((event) => (event.snapshot.value as num? ?? 0).toInt()),
+      saveSeenAt: seen.set,
+      onNew: _showBanner,
+    );
+  }
+
+  void _showBanner(AppNotification notification) {
+    if (!mounted) return;
+    _removeBanner();
+    final entry = OverlayEntry(
+      builder: (_) => Positioned(
+        top: 0,
+        left: 0,
+        right: 0,
+        child: NotificationBanner(
+          key: ValueKey(notification.id),
+          notification: notification,
+          avatar: _notificationAvatar(notification),
+          onTap: () => _openNotification(context, notification),
+          onDismissed: _removeBanner,
+        ),
+      ),
+    );
+    _banner = entry;
+    Overlay.of(context, rootOverlay: true).insert(entry);
+  }
+
+  void _removeBanner() {
+    _banner?.remove();
+    _banner = null;
+  }
+
+  @override
+  void dispose() {
+    _removeBanner();
+    _notifications.dispose();
+    super.dispose();
+  }
+
   // Uma única instância: assim o perfil não busca tudo de novo a cada letra
   // digitada na pesquisa.
   late final _profile = ProfileScreen(
@@ -518,6 +580,13 @@ class _MainShellState extends State<MainShell> {
     });
   }
 
+  /// Botão "Catálogo": já estando nele, faz o mesmo que tocar na logo.
+  void _onCatalogPressed() {
+    if (_index != 0) return _showCatalog();
+    _header.currentState?.close();
+    _reloadHome();
+  }
+
   void _showProfile() {
     _header.currentState?.close();
     setState(() => _index = 1);
@@ -526,14 +595,18 @@ class _MainShellState extends State<MainShell> {
   void _showFavorites() => Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => FavoritesScreen(userId: widget.userId)));
 
+  void _showNotifications() => showSidePanel(
+      context, (_) => NotificationsScreen(center: _notifications));
+
   /// Menu do cabeçalho no computador, no lugar da barra inferior.
   List<Widget> _menu() => [
+        NotificationBell(center: _notifications, onTap: _showNotifications),
         HeaderNavButton(
             icon:
                 Icon(_index == 0 ? Icons.grid_view : Icons.grid_view_outlined),
             label: 'Catálogo',
             selected: _index == 0,
-            onTap: _showCatalog),
+            onTap: _onCatalogPressed),
         HeaderNavButton(
             icon: const Icon(Icons.favorite_outline),
             label: 'Favoritos',
@@ -591,6 +664,10 @@ class _MainShellState extends State<MainShell> {
           key: _header,
           wide: wide,
           actions: wide ? _menu() : const [],
+          mobileAction: wide
+              ? null
+              : NotificationBell(
+                  center: _notifications, onTap: _showNotifications),
           logo: const Brand(size: 27),
           onLogoTap: _reloadHome,
           // A pesquisa é do catálogo, mesmo quando aberta no perfil.
@@ -628,7 +705,7 @@ class _MainShellState extends State<MainShell> {
           ? null
           : AppBottomNav(
               catalogSelected: _index == 0,
-              onCatalog: _showCatalog,
+              onCatalog: _onCatalogPressed,
               onAnnounce: _announce,
               onProfile: _showProfile,
             ),
@@ -807,7 +884,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
               final matchQuery = '${p.title} ${p.city}'
                   .toLowerCase()
                   .contains(widget.query.trim().toLowerCase());
-              return matchCategory && matchQuery;
+              return !p.isSold && matchCategory && matchQuery;
             }).toList();
             return CustomScrollView(controller: _scroll, slivers: [
               SliverPadding(
@@ -984,6 +1061,7 @@ class ProfileScreen extends StatelessWidget {
               ? (_productsFrom(snapshot.data!.snapshot)
                 ..sort((a, b) => b.createdAt.compareTo(a.createdAt)))
               : <Product>[];
+          final sold = mine.where((p) => p.isSold).length;
           return ListView(
               padding: EdgeInsets.fromLTRB(
                   sidePadding(context, 20), 18, sidePadding(context, 20), 30),
@@ -1034,22 +1112,26 @@ class ProfileScreen extends StatelessWidget {
                     child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                         children: [
-                          Column(children: [
-                            if (loading)
-                              const Padding(
-                                  padding: EdgeInsets.symmetric(vertical: 6),
-                                  child: SkeletonBox(width: 32, height: 26))
-                            else
-                              Text('${mine.length}',
-                                  style: const TextStyle(
-                                      color: _ink,
-                                      fontSize: 28,
-                                      fontWeight: FontWeight.w800)),
-                            const Text('anúncios',
-                                style: TextStyle(color: _muted))
-                          ]),
-                          Container(
-                              width: 1, height: 45, color: Colors.black12),
+                          for (final (count, label) in [
+                            (mine.length - sold, 'à venda'),
+                            (sold, 'vendidos'),
+                          ]) ...[
+                            Column(children: [
+                              if (loading)
+                                const Padding(
+                                    padding: EdgeInsets.symmetric(vertical: 6),
+                                    child: SkeletonBox(width: 32, height: 26))
+                              else
+                                Text('$count',
+                                    style: const TextStyle(
+                                        color: _ink,
+                                        fontSize: 28,
+                                        fontWeight: FontWeight.w800)),
+                              Text(label, style: const TextStyle(color: _muted))
+                            ]),
+                            Container(
+                                width: 1, height: 45, color: Colors.black12),
+                          ],
                           const Column(children: [
                             Text('♥',
                                 style: TextStyle(color: _coral, fontSize: 25)),
@@ -1105,45 +1187,108 @@ class ProfileScreen extends StatelessWidget {
                 if (snapshot.hasError)
                   const Text('Não foi possível carregar seus anúncios.'),
                 if (loading) const ProductGridSkeleton(),
-                if (!loading && mine.isEmpty)
-                  Container(
-                      padding: const EdgeInsets.all(24),
-                      decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(20)),
-                      child: const Column(children: [
-                        Icon(Icons.inventory_2_outlined,
-                            size: 38, color: _teal),
-                        SizedBox(height: 8),
-                        Text('Você ainda não tem anúncios.',
-                            style: TextStyle(color: _muted))
-                      ])),
-                if (mine.isNotEmpty)
-                  LazyMasonryGrid(
-                    itemCount: mine.length,
-                    itemBuilder: (i) {
-                      final p = mine[i];
-                      return ProductCard(
-                        key: ValueKey(p.id),
-                        product: p,
-                        onTap: () => _showProductSheet(context, p),
-                        onEdit: () => showModalBottomSheet<bool>(
-                          context: context,
-                          isScrollControlled: true,
-                          backgroundColor: _paper,
-                          builder: (_) => AddProductSheet(
-                            userId: userId,
-                            userName: userName,
-                            userPhone: userPhone,
-                            editingProduct: p,
-                          ),
+                if (snapshot.hasData)
+                  MyAdsSection(
+                    products: mine,
+                    cardBuilder: (p) => ProductCard(
+                      key: ValueKey(p.id),
+                      product: p,
+                      onTap: () => _showProductSheet(context, p),
+                      onMarkSold: () => _toggleProductSold(context, p),
+                      onEdit: () => showModalBottomSheet<bool>(
+                        context: context,
+                        isScrollControlled: true,
+                        backgroundColor: _paper,
+                        builder: (_) => AddProductSheet(
+                          userId: userId,
+                          userName: userName,
+                          userPhone: userPhone,
+                          editingProduct: p,
                         ),
-                      );
-                    },
+                      ),
+                    ),
                   ),
               ]);
         },
       ));
+}
+
+/// Anúncios do próprio usuário, separados entre à venda e vendidos.
+class MyAdsSection extends StatefulWidget {
+  const MyAdsSection(
+      {required this.products, required this.cardBuilder, super.key});
+  final List<Product> products;
+  final Widget Function(Product product) cardBuilder;
+  @override
+  State<MyAdsSection> createState() => _MyAdsSectionState();
+}
+
+class _MyAdsSectionState extends State<MyAdsSection>
+    with AutomaticKeepAliveClientMixin {
+  bool _showSold = false;
+
+  // Não perde a aba escolhida ao rolar a tela.
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    final sold = widget.products.where((p) => p.isSold).toList()
+      ..sort((a, b) => b.soldAt.compareTo(a.soldAt));
+    final available = widget.products.where((p) => !p.isSold).toList();
+    final shown = _showSold ? sold : available;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      SegmentedButton<bool>(
+        showSelectedIcon: false,
+        style: SegmentedButton.styleFrom(
+            backgroundColor: Colors.white,
+            foregroundColor: _muted,
+            selectedBackgroundColor: _coral,
+            selectedForegroundColor: Colors.white,
+            side: const BorderSide(color: Color(0xFFEAE3CE)),
+            minimumSize: const Size(0, 46),
+            textStyle: const TextStyle(fontWeight: FontWeight.w700)),
+        segments: [
+          ButtonSegment(
+              value: false,
+              icon: const Icon(Icons.storefront_outlined, size: 19),
+              label: Text('À venda (${available.length})')),
+          ButtonSegment(
+              value: true,
+              icon: const Icon(Icons.sell_outlined, size: 19),
+              label: Text('Vendidos (${sold.length})')),
+        ],
+        selected: {_showSold},
+        onSelectionChanged: (value) => setState(() => _showSold = value.first),
+      ),
+      const SizedBox(height: 14),
+      if (shown.isEmpty)
+        Container(
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+                color: Colors.white, borderRadius: BorderRadius.circular(20)),
+            child: Column(children: [
+              Icon(_showSold ? Icons.sell_outlined : Icons.inventory_2_outlined,
+                  size: 38, color: _teal),
+              const SizedBox(height: 8),
+              Text(
+                  _showSold
+                      ? 'Quando vender algo, toque em "Marcar como vendido" no anúncio e ele aparecerá aqui.'
+                      : widget.products.isEmpty
+                          ? 'Você ainda não tem anúncios.'
+                          : 'Você não tem anúncios à venda.',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: _muted))
+            ]))
+      else
+        LazyMasonryGrid(
+          key: ValueKey(_showSold),
+          itemCount: shown.length,
+          itemBuilder: (i) => widget.cardBuilder(shown[i]),
+        ),
+    ]);
+  }
 }
 
 class FavoritesScreen extends StatelessWidget {
@@ -1384,6 +1529,11 @@ class AdminScreen extends StatelessWidget {
       'products/${product.id}': null,
       'productImages/${product.id}': null,
     });
+    try {
+      await FirebaseDatabase.instance
+          .ref('notifications/${product.id}')
+          .remove();
+    } catch (_) {}
   }
 
   @override
@@ -1496,6 +1646,18 @@ class AdminScreen extends StatelessWidget {
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
+                            IconButton(
+                              tooltip: product.isSold
+                                  ? 'Marcar como disponível'
+                                  : 'Marcar como vendido',
+                              onPressed: () =>
+                                  _toggleProductSold(context, product),
+                              icon: Icon(
+                                  product.isSold
+                                      ? Icons.inventory_2_outlined
+                                      : Icons.sell_outlined,
+                                  color: product.isSold ? _teal : _coral),
+                            ),
                             IconButton(
                               tooltip: 'Editar anúncio',
                               onPressed: () => showModalBottomSheet<bool>(
@@ -1740,6 +1902,8 @@ class Product {
       this.viewsCount = 0,
       this.priceNegotiable = false,
       this.isFree = false,
+      this.isSold = false,
+      this.soldAt = 0,
       this.createdAt = 0});
   final String id,
       title,
@@ -1758,9 +1922,9 @@ class Product {
   /// Muda a cada edição das fotos, para descartar as que estão em memória.
   final int imagesRevision;
   final int favoriteClicks, viewsCount;
-  final bool priceNegotiable, isFree;
+  final bool priceNegotiable, isFree, isSold;
   final double price;
-  final int createdAt;
+  final int createdAt, soldAt;
 }
 
 Future<void> _showProductSheet(BuildContext context, Product product) {
@@ -1846,13 +2010,115 @@ Product _productFrom(DataSnapshot child) {
       viewsCount: (m['viewsCount'] as num? ?? 0).toInt(),
       priceNegotiable: m['priceNegotiable'] == true,
       isFree: m['isFree'] == true,
+      isSold: m['isSold'] == true,
+      soldAt: (m['soldAt'] as num? ?? 0).toInt(),
       createdAt: (m['createdAt'] as num? ?? 0).toInt());
+}
+
+Future<void> _setProductSold(Product product, bool sold) =>
+    FirebaseDatabase.instance.ref('products/${product.id}').update({
+      'isSold': sold,
+      'soldAt': sold ? ServerValue.timestamp : null,
+    });
+
+Future<void> _toggleProductSold(BuildContext context, Product product) async {
+  try {
+    await _setProductSold(product, !product.isSold);
+    if (context.mounted) {
+      _showBaseMessage(
+          context,
+          product.isSold
+              ? 'O anúncio voltou para o catálogo.'
+              : 'Marcado como vendido. O anúncio saiu do catálogo.');
+    }
+  } catch (_) {
+    if (context.mounted) {
+      _showBaseMessage(context, 'Não foi possível atualizar o anúncio.');
+    }
+  }
 }
 
 String _productPriceLabel(Product product, {bool showCents = false}) {
   if (product.isFree) return 'Grátis';
   if (product.priceNegotiable) return 'A combinar';
   return 'R\$ ${product.price.toStringAsFixed(showCents ? 2 : 0)}';
+}
+
+/// Avisa a todos que há um anúncio novo. Uma falha aqui não desfaz a
+/// publicação, que já foi concluída.
+Future<void> _notifyNewProduct(
+    {required String productId,
+    required String ownerId,
+    required String ownerName,
+    required String title,
+    required bool isFree}) async {
+  try {
+    await FirebaseDatabase.instance.ref('notifications/$productId').set({
+      'productId': productId,
+      'productTitle': title,
+      'ownerId': ownerId,
+      'ownerName': ownerName,
+      'isFree': isFree,
+      'createdAt': ServerValue.timestamp,
+    });
+  } catch (error) {
+    debugPrint('Notificação não enviada: $error');
+  }
+}
+
+/// A foto vem do perfil, então está sempre atualizada.
+Widget _notificationAvatar(AppNotification notification) => ProfileAvatar(
+    key: ValueKey(notification.ownerId),
+    userId: notification.ownerId,
+    userName: notification.ownerName,
+    radius: 23,
+    showCamera: false);
+
+Future<void> _openNotification(
+    BuildContext context, AppNotification notification) async {
+  try {
+    final product = await FirebaseDatabase.instance
+        .ref('products/${notification.id}')
+        .get();
+    if (!context.mounted) return;
+    if (product.value is Map) {
+      await _showProductSheet(context, _productFrom(product));
+    } else {
+      _showBaseMessage(context, 'Este anúncio não está mais disponível.');
+    }
+  } catch (_) {
+    if (context.mounted) {
+      _showBaseMessage(context, 'Não foi possível abrir o anúncio.');
+    }
+  }
+}
+
+class NotificationsScreen extends StatelessWidget {
+  const NotificationsScreen({required this.center, super.key});
+  final NotificationCenter center;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        backgroundColor: _paper,
+        appBar: AppBar(
+          automaticallyImplyLeading: false,
+          title: const Text('Notificações'),
+          actions: [
+            IconButton(
+                tooltip: 'Fechar notificações',
+                onPressed: () => Navigator.of(context).pop(),
+                icon: const Icon(Icons.close)),
+            const SizedBox(width: 6),
+          ],
+        ),
+        body: NotificationList(
+          center: center,
+          avatarBuilder: _notificationAvatar,
+          onOpen: (n) => _openNotification(context, n),
+          loading: const Padding(
+              padding: EdgeInsets.all(16), child: ListSkeleton(circle: true)),
+        ),
+      );
 }
 
 class ProductCard extends StatelessWidget {
@@ -1862,6 +2128,7 @@ class ProductCard extends StatelessWidget {
       this.favorite = false,
       this.onFavorite,
       this.onEdit,
+      this.onMarkSold,
       super.key});
   final Product product;
   final bool favorite;
@@ -1870,6 +2137,7 @@ class ProductCard extends StatelessWidget {
 
   /// Nos anúncios do próprio usuário, mostra o lápis no lugar do coração.
   final VoidCallback? onEdit;
+  final VoidCallback? onMarkSold;
   @override
   Widget build(BuildContext context) => InkWell(
       onTap: onTap,
@@ -1889,6 +2157,24 @@ class ProductCard extends StatelessWidget {
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Stack(children: [
               ProductImageFrame(product: product),
+              if (product.isSold)
+                Positioned(
+                  left: 8,
+                  bottom: 8,
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                        color: _ink.withValues(alpha: .82),
+                        borderRadius: BorderRadius.circular(20)),
+                    child: const Text('VENDIDO',
+                        style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: .7)),
+                  ),
+                ),
               Positioned(
                   top: 8,
                   right: 8,
@@ -1951,7 +2237,29 @@ class ProductCard extends StatelessWidget {
                         const SizedBox(width: 3),
                         Text('${product.viewsCount}',
                             style: const TextStyle(color: _muted, fontSize: 11))
-                      ])
+                      ]),
+                      if (onMarkSold != null) ...[
+                        const SizedBox(height: 10),
+                        SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton(
+                            onPressed: onMarkSold,
+                            style: OutlinedButton.styleFrom(
+                                foregroundColor:
+                                    product.isSold ? _teal : _coral,
+                                side: BorderSide(
+                                    color: product.isSold ? _teal : _coral),
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 8),
+                                minimumSize: const Size(0, 40)),
+                            child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(product.isSold
+                                    ? 'Voltar a vender'
+                                    : 'Marcar como vendido')),
+                          ),
+                        ),
+                      ],
                     ]))
           ])));
 }
@@ -2122,11 +2430,16 @@ class ProductDetailSheet extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
             child: FilledButton.icon(
-              onPressed: product.ownerId.isEmpty && product.ownerPhone.isEmpty
+              onPressed: product.isSold ||
+                      (product.ownerId.isEmpty && product.ownerPhone.isEmpty)
                   ? null
                   : () => _contact(context),
-              icon: const Icon(Icons.chat_bubble_outline),
-              label: const Text('Conversar com anunciante'),
+              icon: Icon(product.isSold
+                  ? Icons.check_circle_outline
+                  : Icons.chat_bubble_outline),
+              label: Text(product.isSold
+                  ? 'Anúncio vendido'
+                  : 'Conversar com anunciante'),
               style: FilledButton.styleFrom(
                   backgroundColor: _coral,
                   foregroundColor: Colors.white,
@@ -2225,6 +2538,8 @@ class _ProductImageFrameState extends State<ProductImageFrame> {
         cover: _cover,
         count: product.imageCount,
         adaptHeight: widget.adaptHeight,
+        // No celular basta deslizar.
+        showArrows: widget.adaptHeight && isWideLayout(context),
         loadExtras: () => loadExtraPhotos(product.id, product.imagesRevision),
         fallback: ProductImage(product: product)._placeholder(),
       );
@@ -2474,6 +2789,12 @@ class _AddProductSheetState extends State<AddProductSheet> {
           },
           ...extraPhotos,
         });
+        await _notifyNewProduct(
+            productId: id,
+            ownerId: '${productData['ownerId']}',
+            ownerName: ownerName,
+            title: '${productData['title']}',
+            isFree: _isFree);
       }
       if (mounted) Navigator.pop(context, true);
     } catch (_) {

@@ -12,6 +12,7 @@ class AppHeader extends StatefulWidget {
       required this.onSearch,
       this.wide = false,
       this.actions = const [],
+      this.mobileAction,
       super.key});
   final Widget logo;
   final VoidCallback onLogoTap, onSearchOpened;
@@ -22,6 +23,7 @@ class AppHeader extends StatefulWidget {
   /// Layout de computador, o único que mostra as [actions].
   final bool wide;
   final List<Widget> actions;
+  final Widget? mobileAction;
 
   @override
   State<AppHeader> createState() => AppHeaderState();
@@ -192,6 +194,7 @@ class AppHeaderState extends State<AppHeader>
                               key: ValueKey(_open)),
                         ),
                       ),
+                      if (widget.mobileAction != null) widget.mobileAction!,
                     ]),
                   ),
                 ),
