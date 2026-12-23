@@ -35,12 +35,14 @@ const _databaseUrl = String.fromEnvironment(
   defaultValue: 'https://desapego-pmmg-default-rtdb.firebaseio.com',
 );
 
-// Paleta inspirada no brasão da PMMG: vermelho, dourado cáqui, preto e marfim.
+// Paleta inspirada na Intranet e no brasão da PMMG: cáqui, areia, preto e marfim.
 const _coral = Color(0xFFB51F2B);
-const _teal = Color(0xFF8B7840);
+const _teal = Color(0xFF7D6C38);
 const _ink = Color(0xFF151412);
-const _muted = Color(0xFF706B5D);
-const _paper = Color(0xFFF7F4E9);
+const _muted = Color(0xFF6B6556);
+const _paper = Color(0xFFF8F7F3);
+const _cardBg = Color(0xFFF3F0E9);
+const _cardBorder = Color(0xFFE5DECE);
 
 /// Verdadeiro só até a primeira resposta. Não usa ConnectionState.waiting
 /// porque ele volta a ocorrer a cada rebuild, mesmo já havendo dados.
@@ -204,12 +206,26 @@ class DesapegoApp extends StatelessWidget {
         theme: ThemeData(
           useMaterial3: true,
           scaffoldBackgroundColor: _paper,
-          colorScheme: ColorScheme.fromSeed(seedColor: _teal)
-              .copyWith(primary: _teal, secondary: _coral),
+          colorScheme: ColorScheme.fromSeed(seedColor: _teal).copyWith(
+              primary: _teal,
+              secondary: _coral,
+              surface: _paper,
+              surfaceContainerLow: _cardBg,
+              surfaceContainer: _cardBg,
+              outlineVariant: _cardBorder),
+          cardTheme: CardThemeData(
+            color: _cardBg,
+            elevation: 0,
+            surfaceTintColor: Colors.transparent,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(18),
+              side: const BorderSide(color: _cardBorder),
+            ),
+          ),
           fontFamily: 'Arial',
           inputDecorationTheme: InputDecorationTheme(
             filled: true,
-            fillColor: Colors.white,
+            fillColor: _cardBg,
             hintStyle: const TextStyle(color: _muted),
             border: OutlineInputBorder(
               borderRadius: BorderRadius.circular(18),
@@ -217,7 +233,7 @@ class DesapegoApp extends StatelessWidget {
             ),
             enabledBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(18),
-              borderSide: const BorderSide(color: Color(0xFFDDD5BC)),
+              borderSide: const BorderSide(color: _cardBorder),
             ),
             focusedBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(18),
@@ -261,10 +277,8 @@ final _databaseRegistry = PoliceRegistry(
 );
 
 Future<void> _editProfile(BuildContext context, PoliceUser user) async {
-  final updated = await showModalBottomSheet<PoliceUser>(
+  final updated = await showAdaptiveModal<PoliceUser>(
     context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
     backgroundColor: _paper,
     builder: (_) => EditProfileSheet(
         user: user,
@@ -699,7 +713,7 @@ class _LoginScreenState extends State<LoginScreen> {
           const SizedBox(height: 8),
           const Text(
               '6 caracteres: 5 números e 1 letra, em qualquer posição. Exemplo de formato: 00000A.',
-              style: TextStyle(color: _muted, fontSize: 13)),
+              style: TextStyle(color: Color(0xFF9AA3B2), fontSize: 12.5)),
         ],
       ];
 
@@ -707,119 +721,413 @@ class _LoginScreenState extends State<LoginScreen> {
   Widget build(BuildContext context) {
     final creating = _step == _LoginStep.createPassword;
     final identifying = _step == _LoginStep.identify;
-    return Scaffold(
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 24),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 440),
-              child: Column(
+    final wide = isWideLayout(context);
+    final panel = _LoginPanel(
+      title: switch (_step) {
+        _LoginStep.createPassword => 'Olá, ${_user!.name}!',
+        _LoginStep.identify || _LoginStep.password => 'Desapego PMMG',
+      },
+      subtitle: switch (_step) {
+        _LoginStep.identify => _askNumber
+            ? 'Este telefone ainda não tem cadastro. Informe seu número de polícia para criar.'
+            : 'Informe seu telefone para entrar.',
+        _LoginStep.createPassword => 'Crie uma senha para proteger sua conta.',
+        _LoginStep.password =>
+          'Digite a senha do telefone ${formatPhone(_user!.phone)}.',
+      },
+      fields: identifying ? _identifyFields() : _passwordFields(creating),
+      issueCard: switch (_issue) {
+        final issue? => RegistrationIssueCard(
+            issue: issue,
+            number:
+                identifying && _number.text.isNotEmpty ? _number.text : null,
+            onContact: () => _openLink(
+                context,
+                issue.whatsAppUri(
+                    phone: _phone.text, number: _user?.number ?? _number.text)),
+          ),
+        null => null,
+      },
+      error: _error,
+      loading: _loading,
+      buttonLabel: switch (_step) {
+        _LoginStep.identify => 'Continuar',
+        _LoginStep.createPassword => 'Criar senha e entrar',
+        _LoginStep.password => 'Entrar',
+      },
+      onSubmit: _submit,
+      trailingAction: identifying
+          ? null
+          : TextButton(
+              onPressed: _loading
+                  ? null
+                  : creating
+                      ? _back
+                      : () => setState(() {
+                            _error = null;
+                            _issue = RegistrationIssue.forgotPassword;
+                          }),
+              style: TextButton.styleFrom(
+                foregroundColor: const Color(0xFFB4B9C2),
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: Text(
+                creating ? 'Voltar' : 'Esqueci minha senha',
+                style: const TextStyle(fontSize: 13.5),
+              ),
+            ),
+      footer: identifying
+          ? const Text(
+              'Se já tiver cadastro, vamos pedir só a senha.',
+              style: TextStyle(color: Color(0xFF808692), fontSize: 12.5),
+            )
+          : !creating
+              ? Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: _loading ? null : _back,
+                    style: TextButton.styleFrom(
+                      foregroundColor: const Color(0xFF9AA3B2),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 0, vertical: 4),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    icon: const Icon(Icons.arrow_back, size: 16),
+                    label: const Text('Voltar', style: TextStyle(fontSize: 13)),
+                  ),
+                )
+              : null,
+    );
+
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light,
+      child: Scaffold(
+        backgroundColor: _loginPanelBg,
+        body: wide
+            ? Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const SizedBox(height: 28),
-                  const Brand(size: 48),
-                  const SizedBox(height: 8),
-                  const Text('Encontre algo que combina com você',
-                      style: TextStyle(color: _muted, fontSize: 17)),
-                  const SizedBox(height: 48),
-                  Text(
-                      switch (_step) {
-                        _LoginStep.identify => 'Que bom ter você aqui!',
-                        _LoginStep.createPassword => 'Olá, ${_user!.name}!',
-                        _LoginStep.password => 'Que bom ter você de volta!',
-                      },
-                      style: const TextStyle(
-                          color: _ink,
-                          fontSize: 27,
-                          fontWeight: FontWeight.w800)),
-                  const SizedBox(height: 8),
-                  Text(
-                      switch (_step) {
-                        _LoginStep.identify => _askNumber
-                            ? 'Este telefone ainda não tem cadastro. Informe seu número de polícia para criar.'
-                            : 'Informe seu telefone para entrar.',
-                        _LoginStep.createPassword =>
-                          'Crie uma senha para proteger sua conta.',
-                        _LoginStep.password =>
-                          'Digite a senha do telefone ${formatPhone(_user!.phone)}.',
-                      },
-                      style: const TextStyle(color: _muted, height: 1.45)),
-                  const SizedBox(height: 26),
-                  ...identifying
-                      ? _identifyFields()
-                      : _passwordFields(creating),
-                  if (_issue case final issue?) ...[
-                    const SizedBox(height: 16),
-                    RegistrationIssueCard(
-                      issue: issue,
-                      number: identifying && _number.text.isNotEmpty
-                          ? _number.text
-                          : null,
-                      onContact: () => _openLink(
-                          context,
-                          issue.whatsAppUri(
-                              phone: _phone.text,
-                              number: _user?.number ?? _number.text)),
+                  const Expanded(child: _LoginHeroBanner()),
+                  SizedBox(width: 384, child: panel),
+                ],
+              )
+            : panel,
+      ),
+    );
+  }
+}
+
+const _loginHeaderKhaki = Color(0xFF988D6D);
+const _loginPanelBg = Color(0xFF101010);
+const _loginInputBg = Color(0xFF262E3B);
+const _loginInputBorder = Color(0xFF343E4F);
+const _loginFocusKhaki = Color(0xFFDFD6B9);
+const _loginButtonKhaki = Color(0xFFDAC68B);
+const _loginErrorRed = Color(0xFFFF7A82);
+
+class _LoginHeroBanner extends StatelessWidget {
+  const _LoginHeroBanner();
+
+  @override
+  Widget build(BuildContext context) => Stack(
+        fit: StackFit.expand,
+        children: [
+          Image.asset(
+            'assets/login_bg.jpg',
+            fit: BoxFit.cover,
+            alignment: Alignment.center,
+          ),
+          SafeArea(
+            right: false,
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Align(
+                    alignment: Alignment.topRight,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 380),
+                      child: const _LoginOverlayCard(
+                        text:
+                            'Importante: Este não é um sistema institucional!',
+                        fontSize: 20,
+                        borderRadius: 22,
+                        backgroundColor: Color(0x991E242E),
+                        padding:
+                            EdgeInsets.symmetric(horizontal: 22, vertical: 15),
+                      ),
                     ),
-                  ],
-                  if (_error != null) ...[
-                    const SizedBox(height: 12),
-                    Text(_error!, style: const TextStyle(color: _coral)),
-                  ],
-                  const SizedBox(height: 22),
-                  FilledButton(
-                    onPressed: _loading ? null : _submit,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: _coral,
-                      foregroundColor: Colors.white,
-                      minimumSize: const Size.fromHeight(56),
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(18)),
-                    ),
-                    child: _loading
-                        ? const SizedBox.square(
-                            dimension: 23,
-                            child: CircularProgressIndicator(
-                                strokeWidth: 2, color: Colors.white))
-                        : Text(
-                            switch (_step) {
-                              _LoginStep.identify => 'Continuar',
-                              _LoginStep.createPassword =>
-                                'Criar senha e entrar',
-                              _LoginStep.password => 'Entrar',
-                            },
-                            style: const TextStyle(
-                                fontSize: 17, fontWeight: FontWeight.bold)),
                   ),
-                  const SizedBox(height: 14),
-                  if (identifying)
-                    const Text('Se já tiver cadastro, vamos pedir só a senha.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: _muted, fontSize: 13))
-                  else
-                    Wrap(alignment: WrapAlignment.spaceBetween, children: [
-                      TextButton(
-                          onPressed: _loading ? null : _back,
-                          child: const Text('Voltar')),
-                      if (!creating)
-                        TextButton(
-                            onPressed: _loading
-                                ? null
-                                : () => setState(() {
-                                      _error = null;
-                                      _issue = RegistrationIssue.forgotPassword;
-                                    }),
-                            child: const Text('Esqueci minha senha')),
-                    ]),
-                  const SizedBox(height: 46),
-                  const Text('Compra e venda entre Policiais.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                          color: _teal,
-                          height: 1.35,
-                          fontSize: 22,
-                          fontWeight: FontWeight.w600)),
+                  Align(
+                    alignment: Alignment.bottomLeft,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 440),
+                      child: const _LoginOverlayCard(
+                        text:
+                            'Um espaço exclusivo de compra, venda e desapego entre profissionais da segurança pública.',
+                        fontSize: 17,
+                        borderRadius: 20,
+                        backgroundColor: Color(0x881A1815),
+                        padding:
+                            EdgeInsets.symmetric(horizontal: 22, vertical: 15),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      );
+}
+
+class _LoginOverlayCard extends StatelessWidget {
+  const _LoginOverlayCard({
+    required this.text,
+    required this.fontSize,
+    required this.borderRadius,
+    required this.backgroundColor,
+    required this.padding,
+  });
+
+  final String text;
+  final double fontSize;
+  final double borderRadius;
+  final Color backgroundColor;
+  final EdgeInsetsGeometry padding;
+
+  @override
+  Widget build(BuildContext context) {
+    final radius = BorderRadius.circular(borderRadius);
+    return ClipRRect(
+      borderRadius: radius,
+      child: BackdropFilter(
+        filter: ui.ImageFilter.blur(sigmaX: 4, sigmaY: 4),
+        child: Container(
+          padding: padding,
+          decoration: BoxDecoration(
+            color: backgroundColor,
+            borderRadius: radius,
+            border: Border.all(
+              color: Colors.white.withValues(alpha: 0.09),
+            ),
+          ),
+          child: Text(
+            text,
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: fontSize,
+              fontWeight: FontWeight.w700,
+              height: 1.28,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LoginPanel extends StatelessWidget {
+  const _LoginPanel({
+    required this.title,
+    required this.subtitle,
+    required this.fields,
+    required this.issueCard,
+    required this.error,
+    required this.loading,
+    required this.buttonLabel,
+    required this.onSubmit,
+    this.trailingAction,
+    this.footer,
+  });
+
+  final String title;
+  final String subtitle;
+  final List<Widget> fields;
+  final Widget? issueCard;
+  final String? error;
+  final bool loading;
+  final String buttonLabel;
+  final VoidCallback onSubmit;
+  final Widget? trailingAction;
+  final Widget? footer;
+
+  @override
+  Widget build(BuildContext context) {
+    final baseTheme = Theme.of(context);
+    final darkInputTheme = baseTheme.copyWith(
+      brightness: Brightness.dark,
+      textTheme: baseTheme.textTheme.apply(
+        bodyColor: const Color(0xFFF3F4F6),
+        displayColor: Colors.white,
+      ),
+      colorScheme: baseTheme.colorScheme.copyWith(
+        brightness: Brightness.dark,
+        primary: _loginFocusKhaki,
+        onSurface: const Color(0xFFF3F4F6),
+        onSurfaceVariant: const Color(0xFFCBD2DC),
+      ),
+      textSelectionTheme: const TextSelectionThemeData(
+        cursorColor: _loginFocusKhaki,
+        selectionColor: Color(0x66DAC68B),
+        selectionHandleColor: _loginButtonKhaki,
+      ),
+      iconTheme: const IconThemeData(color: Color(0xFFD5DAE2)),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: _loginInputBg,
+        isDense: true,
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 14, vertical: 15),
+        prefixIconColor: const Color(0xFFD5DAE2),
+        suffixIconColor: const Color(0xFFD5DAE2),
+        labelStyle: const TextStyle(color: Color(0xFF9AA3B2), fontSize: 14),
+        floatingLabelStyle:
+            const TextStyle(color: _loginFocusKhaki, fontSize: 12.5),
+        hintStyle: const TextStyle(color: Color(0xFF7B8596), fontSize: 14),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(5),
+          borderSide: const BorderSide(color: _loginInputBorder, width: 1),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(5),
+          borderSide: const BorderSide(color: _loginInputBorder, width: 1),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(5),
+          borderSide: const BorderSide(color: _loginFocusKhaki, width: 1.2),
+        ),
+        disabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(5),
+          borderSide: const BorderSide(color: _loginInputBg, width: 1),
+        ),
+      ),
+    );
+
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    return ColoredBox(
+      color: _loginPanelBg,
+      child: LayoutBuilder(
+        builder: (context, constraints) => SingleChildScrollView(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: constraints.maxHeight),
+            child: IntrinsicHeight(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _LoginHeader(bandHeight: constraints.maxHeight * .25),
+                  Expanded(
+                      child: Center(
+                          child: Theme(
+                    data: darkInputTheme,
+                    child: DefaultTextStyle.merge(
+                      style: const TextStyle(color: Color(0xFFF3F4F6)),
+                      child: Padding(
+                        padding:
+                            EdgeInsets.fromLTRB(24, 24, 24, 28 + bottomInset),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
+                              title,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 21,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: -0.2,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              subtitle,
+                              style: const TextStyle(
+                                color: Color(0xFF9AA3B2),
+                                fontSize: 13.5,
+                                height: 1.4,
+                              ),
+                            ),
+                            const SizedBox(height: 22),
+                            ...fields,
+                            if (issueCard != null) ...[
+                              const SizedBox(height: 16),
+                              issueCard!,
+                            ],
+                            if (error != null) ...[
+                              const SizedBox(height: 12),
+                              Text(
+                                error!,
+                                style: const TextStyle(
+                                  color: _loginErrorRed,
+                                  fontSize: 13.5,
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: 22),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              crossAxisAlignment: CrossAxisAlignment.center,
+                              children: [
+                                Flexible(
+                                  child: FilledButton(
+                                    onPressed: loading ? null : onSubmit,
+                                    style: FilledButton.styleFrom(
+                                      backgroundColor: _loginButtonKhaki,
+                                      foregroundColor: const Color(0xFF1A1814),
+                                      disabledBackgroundColor:
+                                          const Color(0xFF8C8263),
+                                      minimumSize: const Size(104, 42),
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 24, vertical: 10),
+                                      shape: const StadiumBorder(),
+                                      textStyle: const TextStyle(
+                                        fontSize: 14.5,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    child: loading
+                                        ? const SizedBox.square(
+                                            dimension: 18,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                              color: Color(0xFF1A1814),
+                                            ),
+                                          )
+                                        : FittedBox(
+                                            fit: BoxFit.scaleDown,
+                                            child: Text(buttonLabel),
+                                          ),
+                                  ),
+                                ),
+                                if (trailingAction != null) ...[
+                                  const SizedBox(width: 12),
+                                  Flexible(
+                                    child: Align(
+                                      alignment: Alignment.centerRight,
+                                      child: FittedBox(
+                                        fit: BoxFit.scaleDown,
+                                        alignment: Alignment.centerRight,
+                                        child: trailingAction!,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                            if (footer != null) ...[
+                              const SizedBox(height: 16),
+                              footer!,
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ))),
                 ],
               ),
             ),
@@ -828,6 +1136,78 @@ class _LoginScreenState extends State<LoginScreen> {
       ),
     );
   }
+}
+
+class _LoginHeader extends StatelessWidget {
+  const _LoginHeader({required this.bandHeight});
+  final double bandHeight;
+
+  @override
+  Widget build(BuildContext context) {
+    const stripeHeight = 12.0;
+    const logoHeight = 86.0;
+    const overhang = 22.0;
+    return SizedBox(
+      height: bandHeight + overhang,
+      child: Stack(
+        alignment: Alignment.topCenter,
+        children: [
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: bandHeight,
+            child: const ColoredBox(color: _loginHeaderKhaki),
+          ),
+          Positioned(
+            top: bandHeight - stripeHeight,
+            left: 0,
+            right: 0,
+            height: stripeHeight,
+            child: const CustomPaint(painter: _DiagonalStripesPainter()),
+          ),
+          Positioned(
+            bottom: 0,
+            child: Image.asset(
+              'assets/shield_logo.png',
+              height: logoHeight,
+              fit: BoxFit.contain,
+              semanticLabel: 'Brasão Desapego PMMG',
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DiagonalStripesPainter extends CustomPainter {
+  const _DiagonalStripesPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.clipRect(Offset.zero & size);
+    final darkPaint = Paint()..color = _loginPanelBg;
+    canvas.drawRect(Offset.zero & size, darkPaint);
+    final khakiPaint = Paint()..color = _loginHeaderKhaki;
+    const stripeWidth = 10.0;
+    const gap = 10.0;
+    final skew = size.height;
+    for (var x = -skew - stripeWidth;
+        x < size.width + skew;
+        x += stripeWidth + gap) {
+      final path = Path()
+        ..moveTo(x + skew, 0)
+        ..lineTo(x + skew + stripeWidth, 0)
+        ..lineTo(x + stripeWidth, size.height)
+        ..lineTo(x, size.height)
+        ..close();
+      canvas.drawPath(path, khakiPaint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
 class MainShell extends StatefulWidget {
@@ -977,9 +1357,10 @@ class _MainShellState extends State<MainShell> {
           icon: const Icon(Icons.add),
           label: const Text('Anunciar'),
           style: FilledButton.styleFrom(
-              backgroundColor: _coral,
+              backgroundColor: _ink,
               foregroundColor: Colors.white,
-              minimumSize: const Size(0, 48)),
+              minimumSize: const Size(0, 44),
+              shape: const StadiumBorder()),
         ),
       ];
 
@@ -990,9 +1371,8 @@ class _MainShellState extends State<MainShell> {
       });
 
   void _announce() async {
-    final made = await showModalBottomSheet<bool>(
+    final made = await showAdaptiveModal<bool>(
       context: context,
-      isScrollControlled: true,
       backgroundColor: _paper,
       builder: (_) => AddProductSheet(
           userId: widget.userId,
@@ -1017,7 +1397,7 @@ class _MainShellState extends State<MainShell> {
               ? null
               : NotificationBell(
                   center: _notifications, onTap: _showNotifications),
-          logo: const Brand(size: 27),
+          logo: const Brand(size: 24, showShield: true),
           onLogoTap: _reloadHome,
           // A pesquisa é do catálogo, mesmo quando aberta no perfil.
           onSearchOpened: _showCatalog,
@@ -1063,17 +1443,34 @@ class _MainShellState extends State<MainShell> {
 }
 
 class Brand extends StatelessWidget {
-  const Brand({this.size = 38, super.key});
+  const Brand({this.size = 38, this.showShield = false, super.key});
   final double size;
+  final bool showShield;
   @override
-  Widget build(BuildContext context) => RichText(
-        text: TextSpan(
-            style: TextStyle(fontSize: size, fontWeight: FontWeight.w900),
-            children: const [
-              TextSpan(text: 'Desapego', style: TextStyle(color: _coral)),
-              TextSpan(text: ' PMMG', style: TextStyle(color: _teal)),
-            ]),
-      );
+  Widget build(BuildContext context) {
+    final text = RichText(
+      text: TextSpan(
+          style: TextStyle(fontSize: size, fontWeight: FontWeight.w800),
+          children: const [
+            TextSpan(text: 'Desapego', style: TextStyle(color: _ink)),
+            TextSpan(text: ' PMMG', style: TextStyle(color: Color(0xFF5D5026))),
+          ]),
+    );
+    if (!showShield) return text;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Image.asset(
+          'assets/shield_logo.png',
+          height: size * 1.45,
+          fit: BoxFit.contain,
+          semanticLabel: 'Brasão Desapego PMMG',
+        ),
+        const SizedBox(width: 10),
+        text,
+      ],
+    );
+  }
 }
 
 class CatalogScreen extends StatefulWidget {
@@ -1235,10 +1632,12 @@ class _CatalogScreenState extends State<CatalogScreen> {
                   .contains(widget.query.trim().toLowerCase());
               return !p.isSold && matchCategory && matchQuery;
             }).toList();
+            // No celular, as categorias rolam de uma borda à outra da tela.
+            final edge = isWideLayout(context) ? 0.0 : 20.0;
             return CustomScrollView(controller: _scroll, slivers: [
               SliverPadding(
                 padding: EdgeInsets.fromLTRB(
-                    sidePadding(context, 20), 14, sidePadding(context, 20), 10),
+                    sidePadding(context, 0), 14, sidePadding(context, 0), 10),
                 sliver: SliverToBoxAdapter(
                     child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1246,6 +1645,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
                       SizedBox(
                           height: 94,
                           child: HorizontalStrip(
+                              edgePadding: edge,
                               itemCount:
                                   _categoriesLoading ? 6 : _categories.length,
                               itemBuilder: (i) {
@@ -1277,15 +1677,13 @@ class _CatalogScreenState extends State<CatalogScreen> {
                                             width: 56,
                                             height: 56,
                                             decoration: BoxDecoration(
-                                                color: selected
-                                                    ? _teal
-                                                    : Colors.white,
+                                                color:
+                                                    selected ? _teal : _cardBg,
                                                 shape: BoxShape.circle,
                                                 border: Border.all(
                                                     color: selected
                                                         ? _teal
-                                                        : const Color(
-                                                            0xFFDDD5BC))),
+                                                        : _cardBorder)),
                                             alignment: Alignment.center,
                                             child: value == 'Todos'
                                                 ? Icon(Icons.apps_outlined,
@@ -1311,25 +1709,27 @@ class _CatalogScreenState extends State<CatalogScreen> {
                                 );
                               })),
                       const SizedBox(height: 20),
-                      Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
-                                _category == 'Todos'
-                                    ? 'Anúncios recentes'
-                                    : _category,
-                                style: const TextStyle(
-                                    fontSize: 22,
-                                    fontWeight: FontWeight.w800,
-                                    color: _ink)),
-                            if (loading)
-                              const SkeletonBox(width: 56)
-                            else
-                              // O "+" indica que ainda há anúncios a carregar.
-                              Text(
-                                  '${filtered.length}${_feed.hasMore ? '+' : ''} itens',
-                                  style: const TextStyle(color: _muted))
-                          ]),
+                      Padding(
+                          padding: EdgeInsets.symmetric(horizontal: edge),
+                          child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                    _category == 'Todos'
+                                        ? 'Anúncios recentes'
+                                        : _category,
+                                    style: const TextStyle(
+                                        fontSize: 22,
+                                        fontWeight: FontWeight.w800,
+                                        color: _ink)),
+                                if (loading)
+                                  const SkeletonBox(width: 56)
+                                else
+                                  // O "+" indica que ainda há anúncios a carregar.
+                                  Text(
+                                      '${filtered.length}${_feed.hasMore ? '+' : ''} itens',
+                                      style: const TextStyle(color: _muted))
+                              ])),
                       const SizedBox(height: 12),
                     ])),
               ),
@@ -1388,7 +1788,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
       );
 }
 
-class ProfileScreen extends StatelessWidget {
+class ProfileScreen extends StatefulWidget {
   const ProfileScreen(
       {required this.userId,
       required this.userName,
@@ -1397,13 +1797,482 @@ class ProfileScreen extends StatelessWidget {
       super.key});
   final String userId;
   final String userName, userPhone, userUnit;
+
   @override
-  Widget build(BuildContext context) => SafeArea(
-          child: StreamBuilder<DatabaseEvent>(
+  State<ProfileScreen> createState() => _ProfileScreenState();
+}
+
+class _ProfileScreenState extends State<ProfileScreen> {
+  final _avatarKey = GlobalKey<ProfileAvatarState>();
+  final _email = TextEditingController();
+  final _cpf = TextEditingController();
+  final _cep = TextEditingController();
+  final _street = TextEditingController();
+  final _complement = TextEditingController();
+  final _neighborhood = TextEditingController();
+  final _cityState = TextEditingController();
+
+  bool _loadingDetails = true;
+  bool _savingDetails = false;
+  String? _detailsError;
+
+  bool get _isComplete =>
+      _email.text.trim().isNotEmpty &&
+      _cep.text.trim().isNotEmpty &&
+      _street.text.trim().isNotEmpty &&
+      _neighborhood.text.trim().isNotEmpty &&
+      _cityState.text.trim().isNotEmpty;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadDetails();
+  }
+
+  @override
+  void dispose() {
+    for (final controller in [
+      _email,
+      _cpf,
+      _cep,
+      _street,
+      _complement,
+      _neighborhood,
+      _cityState,
+    ]) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _loadDetails() async {
+    try {
+      final snapshot = await FirebaseDatabase.instance
+          .ref('policiais/${widget.userId}')
+          .get()
+          .timeout(const Duration(seconds: 15));
+      if (!mounted) return;
+      final value = snapshot.value;
+      if (value is Map) {
+        String text(String key) => '${value[key] ?? ''}'.trim();
+        _email.text = text('email');
+        _cpf.text = text('cpf');
+        _cep.text = text('cep');
+        _street.text = text('street');
+        _complement.text = text('complement');
+        _neighborhood.text = text('neighborhood');
+        _cityState.text = text('cityState');
+      }
+    } catch (_) {
+      // Se não carregar agora, os campos permanecem vazios para preenchimento.
+    } finally {
+      if (mounted) setState(() => _loadingDetails = false);
+    }
+  }
+
+  Future<void> _saveDetails() async {
+    if (_savingDetails) return;
+    setState(() {
+      _savingDetails = true;
+      _detailsError = null;
+    });
+    final base = 'policiais/${widget.userId}';
+    try {
+      await FirebaseDatabase.instance.ref().update({
+        '$base/email': _email.text.trim(),
+        '$base/cpf': _cpf.text.trim(),
+        '$base/cep': _cep.text.trim(),
+        '$base/street': _street.text.trim(),
+        '$base/complement': _complement.text.trim(),
+        '$base/neighborhood': _neighborhood.text.trim(),
+        '$base/cityState': _cityState.text.trim(),
+      }).timeout(const Duration(seconds: 15));
+      if (!mounted) return;
+      setState(() {});
+      _showBaseMessage(context, 'Dados salvos com sucesso!');
+    } on FirebaseException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _detailsError = isPermissionDenied(error)
+            ? 'O Firebase recusou o salvamento. Publique as regras atualizadas de database.rules.json.'
+            : 'Não foi possível salvar os dados. Tente novamente.';
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _detailsError =
+          'Não foi possível salvar os dados. Tente novamente.');
+    } finally {
+      if (mounted) setState(() => _savingDetails = false);
+    }
+  }
+
+  InputDecoration _profileInput(String hint) => InputDecoration(
+        isDense: true,
+        filled: true,
+        fillColor: _paper,
+        hintText: hint,
+        hintStyle: const TextStyle(color: Color(0xFF9A9383), fontSize: 13.5),
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: const BorderSide(color: _cardBorder),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: const BorderSide(color: Color(0xFFDDD5C1)),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: const BorderSide(color: _teal, width: 1.4),
+        ),
+      );
+
+  Widget _infoRow(String label, String value) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 7),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: 142,
+              child: Text(label,
+                  style: const TextStyle(color: _muted, fontSize: 13.5)),
+            ),
+            Expanded(
+              child: Text(
+                value.isEmpty ? 'Não informado' : value,
+                style: TextStyle(
+                  color: value.isEmpty ? _muted : _ink,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+
+  Widget _editableRow(
+    String label,
+    TextEditingController controller, {
+    required String hint,
+    TextInputType? keyboardType,
+    TextCapitalization textCapitalization = TextCapitalization.none,
+    List<TextInputFormatter>? formatters,
+  }) =>
+      Padding(
+        padding: const EdgeInsets.symmetric(vertical: 5),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final field = TextField(
+              controller: controller,
+              enabled: !_savingDetails && !_loadingDetails,
+              keyboardType: keyboardType,
+              textCapitalization: textCapitalization,
+              inputFormatters: formatters,
+              style: const TextStyle(
+                  color: _ink, fontSize: 13.5, fontWeight: FontWeight.w600),
+              decoration: _profileInput(hint),
+            );
+            if (constraints.maxWidth < 330) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(label,
+                      style: const TextStyle(color: _muted, fontSize: 13)),
+                  const SizedBox(height: 5),
+                  field,
+                ],
+              );
+            }
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                SizedBox(
+                  width: 142,
+                  child: Text(label,
+                      style: const TextStyle(color: _muted, fontSize: 13.5)),
+                ),
+                Expanded(child: field),
+              ],
+            );
+          },
+        ),
+      );
+
+  Widget _buildMainCard(BuildContext context, bool wide) {
+    final editButton = FilledButton.icon(
+      onPressed: () => _editProfile(
+        context,
+        PoliceUser(
+          number: widget.userId,
+          name: widget.userName,
+          phone: onlyDigits(widget.userPhone),
+          unit: widget.userUnit,
+        ),
+      ),
+      style: FilledButton.styleFrom(
+        backgroundColor: _teal,
+        foregroundColor: Colors.white,
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+        shape: const StadiumBorder(),
+      ),
+      icon: const Icon(Icons.edit_outlined, size: 17),
+      label: const Text('Atualizar dados',
+          style: TextStyle(fontWeight: FontWeight.w600)),
+    );
+
+    final changePhotoButton = TextButton(
+      onPressed: () => _avatarKey.currentState?.choosePhoto(),
+      style: TextButton.styleFrom(
+        foregroundColor: _teal,
+        textStyle: const TextStyle(fontWeight: FontWeight.w700),
+      ),
+      child: const Text('Alterar foto'),
+    );
+
+    final statusColor =
+        _isComplete ? const Color(0xFF1F7A4C) : const Color(0xFF8B6D1F);
+    final statusText =
+        _isComplete ? 'Cadastro completo' : 'Complete seus dados abaixo';
+
+    final personalColumn = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text('Dados pessoais',
+            style: TextStyle(
+                color: _ink, fontSize: 16.5, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 10),
+        _infoRow('Nome completo', widget.userName),
+        _infoRow('Nº de polícia', widget.userId),
+        _infoRow('Telefone / WhatsApp', formatPhone(widget.userPhone)),
+        _infoRow('Unidade', widget.userUnit),
+        const SizedBox(height: 6),
+        _editableRow(
+          'E-mail',
+          _email,
+          hint: 'seu@email.com',
+          keyboardType: TextInputType.emailAddress,
+          formatters: [LengthLimitingTextInputFormatter(120)],
+        ),
+        _editableRow(
+          'CPF',
+          _cpf,
+          hint: '000.000.000-00',
+          keyboardType: TextInputType.number,
+          formatters: [_CpfInputFormatter()],
+        ),
+      ],
+    );
+
+    final addressColumn = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text('Endereço',
+            style: TextStyle(
+                color: _ink, fontSize: 16.5, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 10),
+        _editableRow(
+          'CEP',
+          _cep,
+          hint: '00000-000',
+          keyboardType: TextInputType.number,
+          formatters: [_CepInputFormatter()],
+        ),
+        _editableRow(
+          'Rua e número',
+          _street,
+          hint: 'Ex.: Rua das Flores, 123',
+          textCapitalization: TextCapitalization.words,
+          formatters: [LengthLimitingTextInputFormatter(140)],
+        ),
+        _editableRow(
+          'Complemento',
+          _complement,
+          hint: 'Casa, apto, bloco (opcional)',
+          formatters: [LengthLimitingTextInputFormatter(80)],
+        ),
+        _editableRow(
+          'Bairro',
+          _neighborhood,
+          hint: 'Seu bairro',
+          textCapitalization: TextCapitalization.words,
+          formatters: [LengthLimitingTextInputFormatter(80)],
+        ),
+        _editableRow(
+          'Cidade / UF',
+          _cityState,
+          hint: 'Ex.: Belo Horizonte - MG',
+          textCapitalization: TextCapitalization.words,
+          formatters: [LengthLimitingTextInputFormatter(80)],
+        ),
+      ],
+    );
+
+    return Container(
+      padding: EdgeInsets.all(wide ? 26 : 18),
+      decoration: BoxDecoration(
+        color: _cardBg,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: _cardBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (wide)
+            Row(
+              children: [
+                ProfileAvatar(
+                  key: _avatarKey,
+                  userId: widget.userId,
+                  userName: widget.userName,
+                  radius: 36,
+                  showCamera: false,
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(widget.userName,
+                          style: const TextStyle(
+                              color: _ink,
+                              fontSize: 21,
+                              fontWeight: FontWeight.w800)),
+                      const SizedBox(height: 3),
+                      Text(statusText,
+                          style: TextStyle(
+                              color: statusColor,
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700)),
+                      const SizedBox(height: 3),
+                      Text(
+                        'Nº de polícia: ${widget.userId}'
+                        '${widget.userUnit.isNotEmpty ? ' • ${widget.userUnit}' : ''}',
+                        style: const TextStyle(color: _muted, fontSize: 13),
+                      ),
+                    ],
+                  ),
+                ),
+                changePhotoButton,
+                const SizedBox(width: 10),
+                editButton,
+              ],
+            )
+          else
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    ProfileAvatar(
+                      key: _avatarKey,
+                      userId: widget.userId,
+                      userName: widget.userName,
+                      radius: 34,
+                      showCamera: false,
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(widget.userName,
+                              style: const TextStyle(
+                                  color: _ink,
+                                  fontSize: 19,
+                                  fontWeight: FontWeight.w800)),
+                          const SizedBox(height: 3),
+                          Text(statusText,
+                              style: TextStyle(
+                                  color: statusColor,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700)),
+                          const SizedBox(height: 2),
+                          Text('Nº ${widget.userId}',
+                              style:
+                                  const TextStyle(color: _muted, fontSize: 13)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [changePhotoButton, editButton],
+                ),
+              ],
+            ),
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 20),
+            child: Divider(height: 1, color: _cardBorder),
+          ),
+          if (wide)
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: personalColumn),
+                const SizedBox(width: 40),
+                Expanded(child: addressColumn),
+              ],
+            )
+          else
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                personalColumn,
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 18),
+                  child: Divider(height: 1, color: _cardBorder),
+                ),
+                addressColumn,
+              ],
+            ),
+          if (_detailsError != null) ...[
+            const SizedBox(height: 14),
+            Text(_detailsError!,
+                style: const TextStyle(color: _coral, fontSize: 13.5)),
+          ],
+          const SizedBox(height: 18),
+          Align(
+            alignment: Alignment.centerRight,
+            child: FilledButton.icon(
+              onPressed:
+                  _savingDetails || _loadingDetails ? null : _saveDetails,
+              style: FilledButton.styleFrom(
+                backgroundColor: _ink,
+                foregroundColor: Colors.white,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
+                shape: const StadiumBorder(),
+              ),
+              icon: _savingDetails
+                  ? const SizedBox.square(
+                      dimension: 16,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: Colors.white))
+                  : const Icon(Icons.save_outlined, size: 18),
+              label: Text(
+                  _savingDetails ? 'Salvando...' : 'Salvar informações'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final wide = isWideLayout(context);
+    return SafeArea(
+      child: StreamBuilder<DatabaseEvent>(
         stream: FirebaseDatabase.instance
             .ref('products')
             .orderByChild('ownerId')
-            .equalTo(userId)
+            .equalTo(widget.userId)
             .onValue,
         builder: (context, snapshot) {
           final loading = _isLoading(snapshot);
@@ -1411,169 +2280,145 @@ class ProfileScreen extends StatelessWidget {
               ? (_productsFrom(snapshot.data!.snapshot)
                 ..sort((a, b) => b.createdAt.compareTo(a.createdAt)))
               : <Product>[];
-          final sold = mine.where((p) => p.isSold).length;
           return ListView(
-              padding: EdgeInsets.fromLTRB(
-                  sidePadding(context, 20), 18, sidePadding(context, 20), 30),
-              children: [
-                Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text('Meu perfil',
-                          style: TextStyle(
-                              color: _ink,
-                              fontSize: 29,
-                              fontWeight: FontWeight.w800)),
-                      IconButton(
-                          tooltip: 'Sair da conta',
-                          onPressed: () => _logout(context),
-                          icon: const Icon(Icons.logout, color: _coral))
-                    ]),
-                const SizedBox(height: 18),
-                Row(children: [
-                  ProfileAvatar(userId: userId, userName: userName),
-                  const SizedBox(width: 16),
-                  Expanded(
-                      child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                        Text(userName,
-                            style: const TextStyle(
-                                color: _ink,
-                                fontSize: 23,
-                                fontWeight: FontWeight.w800)),
-                        const SizedBox(height: 5),
-                        Text(formatPhone(userPhone),
-                            style: const TextStyle(color: _muted)),
-                        if (userUnit.isNotEmpty) ...[
-                          const SizedBox(height: 4),
-                          Text(userUnit, style: const TextStyle(color: _muted)),
-                        ],
-                        const SizedBox(height: 6),
-                        TextButton.icon(
-                          onPressed: () => _editProfile(
-                              context,
-                              PoliceUser(
-                                  number: userId,
-                                  name: userName,
-                                  phone: onlyDigits(userPhone),
-                                  unit: userUnit)),
-                          style: TextButton.styleFrom(
-                              foregroundColor: _coral,
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 8)),
-                          icon: const Icon(Icons.edit_outlined, size: 18),
-                          label: const Text('Editar dados'),
-                        )
-                      ]))
-                ]),
-                const SizedBox(height: 22),
-                Container(
-                    padding: const EdgeInsets.symmetric(vertical: 19),
-                    decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(22)),
-                    child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                        children: [
-                          for (final (count, label) in [
-                            (mine.length - sold, 'à venda'),
-                            (sold, 'vendidos'),
-                          ]) ...[
-                            Column(children: [
-                              if (loading)
-                                const Padding(
-                                    padding: EdgeInsets.symmetric(vertical: 6),
-                                    child: SkeletonBox(width: 32, height: 26))
-                              else
-                                Text('$count',
-                                    style: const TextStyle(
-                                        color: _ink,
-                                        fontSize: 28,
-                                        fontWeight: FontWeight.w800)),
-                              Text(label, style: const TextStyle(color: _muted))
-                            ]),
-                            Container(
-                                width: 1, height: 45, color: Colors.black12),
-                          ],
-                          const Column(children: [
-                            Text('♥',
-                                style: TextStyle(color: _coral, fontSize: 25)),
-                            Text('comunidade', style: TextStyle(color: _muted))
-                          ])
-                        ])),
-                if (onlyDigits(userPhone) == adminPhone) ...[
-                  const SizedBox(height: 16),
-                  FilledButton.tonalIcon(
+            padding: EdgeInsets.fromLTRB(
+                sidePadding(context, 18), 20, sidePadding(context, 18), 32),
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text('Meu perfil',
+                      style: TextStyle(
+                          color: _ink,
+                          fontSize: 28,
+                          fontWeight: FontWeight.w800)),
+                  TextButton.icon(
+                    onPressed: () => _logout(context),
+                    style: TextButton.styleFrom(foregroundColor: _coral),
+                    icon: const Icon(Icons.logout, size: 19),
+                    label: const Text('Sair'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
+              _buildMainCard(context, wide),
+              if (onlyDigits(widget.userPhone) == adminPhone) ...[
+                const SizedBox(height: 16),
+                Align(
+                  alignment:
+                      wide ? Alignment.centerLeft : Alignment.center,
+                  child: FilledButton.tonalIcon(
                     onPressed: () =>
                         Navigator.of(context).push(MaterialPageRoute(
-                      builder: (_) => AdminScreen(userPhone: userPhone),
+                      builder: (_) =>
+                          AdminScreen(userPhone: widget.userPhone),
                     )),
                     icon: const Icon(Icons.admin_panel_settings_outlined),
                     label: const Text('Área administrativa'),
                     style: FilledButton.styleFrom(
-                        minimumSize: const Size.fromHeight(50)),
-                  ),
-                ],
-                const SizedBox(height: 14),
-                Card(
-                  color: Colors.white,
-                  child: ListTile(
-                    leading: const CircleAvatar(
-                        backgroundColor: Color(0xFFEAE3CE),
-                        child: Icon(Icons.favorite_outline, color: _coral)),
-                    title: const Text('Meus favoritos',
-                        style: TextStyle(fontWeight: FontWeight.w700)),
-                    subtitle: const Text('Anúncios que você salvou'),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                        builder: (_) => FavoritesScreen(userId: userId))),
+                      minimumSize: Size(wide ? 240 : double.infinity, 48),
+                    ),
                   ),
                 ),
-                const SizedBox(height: 25),
-                Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text('Meus anúncios',
-                          style: TextStyle(
-                              color: _ink,
-                              fontSize: 22,
-                              fontWeight: FontWeight.w800)),
-                      if (loading)
-                        const SkeletonBox(width: 20)
-                      else
-                        Text('${mine.length}',
-                            style: const TextStyle(
-                                color: _teal, fontWeight: FontWeight.bold))
-                    ]),
-                const SizedBox(height: 12),
-                if (snapshot.hasError)
-                  const Text('Não foi possível carregar seus anúncios.'),
-                if (loading) const ProductGridSkeleton(),
-                if (snapshot.hasData)
-                  MyAdsSection(
-                    products: mine,
-                    cardBuilder: (p) => ProductCard(
-                      key: ValueKey(p.id),
-                      product: p,
-                      onTap: () => _showProductSheet(context, p),
-                      onMarkSold: () => _toggleProductSold(context, p),
-                      onEdit: () => showModalBottomSheet<bool>(
-                        context: context,
-                        isScrollControlled: true,
-                        backgroundColor: _paper,
-                        builder: (_) => AddProductSheet(
-                          userId: userId,
-                          userName: userName,
-                          userPhone: userPhone,
-                          editingProduct: p,
-                        ),
+              ],
+              const SizedBox(height: 16),
+              Card(
+                color: _cardBg,
+                child: ListTile(
+                  leading: const CircleAvatar(
+                      backgroundColor: Color(0xFFEAE3CE),
+                      child: Icon(Icons.favorite_outline, color: _coral)),
+                  title: const Text('Meus favoritos',
+                      style: TextStyle(fontWeight: FontWeight.w700)),
+                  subtitle: const Text('Anúncios que você salvou'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                      builder: (_) =>
+                          FavoritesScreen(userId: widget.userId))),
+                ),
+              ),
+              const SizedBox(height: 26),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text('Meus anúncios',
+                      style: TextStyle(
+                          color: _ink,
+                          fontSize: 22,
+                          fontWeight: FontWeight.w800)),
+                  if (loading)
+                    const SkeletonBox(width: 20)
+                  else
+                    Text('${mine.length}',
+                        style: const TextStyle(
+                            color: _teal, fontWeight: FontWeight.bold)),
+                ],
+              ),
+              const SizedBox(height: 12),
+              if (snapshot.hasError)
+                const Text('Não foi possível carregar seus anúncios.'),
+              if (loading) const ProductGridSkeleton(),
+              if (snapshot.hasData)
+                MyAdsSection(
+                  products: mine,
+                  cardBuilder: (p) => ProductCard(
+                    key: ValueKey(p.id),
+                    product: p,
+                    onTap: () => _showProductSheet(context, p),
+                    onMarkSold: () => _toggleProductSold(context, p),
+                    onEdit: () => showAdaptiveModal<bool>(
+                      context: context,
+                      backgroundColor: _paper,
+                      builder: (_) => AddProductSheet(
+                        userId: widget.userId,
+                        userName: widget.userName,
+                        userPhone: widget.userPhone,
+                        editingProduct: p,
                       ),
                     ),
                   ),
-              ]);
+                ),
+            ],
+          );
         },
-      ));
+      ),
+    );
+  }
+}
+
+class _CepInputFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(
+      TextEditingValue oldValue, TextEditingValue newValue) {
+    var d = newValue.text.replaceAll(RegExp(r'\D'), '');
+    if (d.length > 8) d = d.substring(0, 8);
+    final formatted =
+        d.length > 5 ? '${d.substring(0, 5)}-${d.substring(5)}' : d;
+    return TextEditingValue(
+      text: formatted,
+      selection: TextSelection.collapsed(offset: formatted.length),
+    );
+  }
+}
+
+class _CpfInputFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(
+      TextEditingValue oldValue, TextEditingValue newValue) {
+    var d = newValue.text.replaceAll(RegExp(r'\D'), '');
+    if (d.length > 11) d = d.substring(0, 11);
+    final buf = StringBuffer();
+    for (var i = 0; i < d.length; i++) {
+      if (i == 3 || i == 6) buf.write('.');
+      if (i == 9) buf.write('-');
+      buf.write(d[i]);
+    }
+    final formatted = buf.toString();
+    return TextEditingValue(
+      text: formatted,
+      selection: TextSelection.collapsed(offset: formatted.length),
+    );
+  }
 }
 
 /// Anúncios do próprio usuário, separados entre à venda e vendidos.
@@ -1605,9 +2450,9 @@ class _MyAdsSectionState extends State<MyAdsSection>
       SegmentedButton<bool>(
         showSelectedIcon: false,
         style: SegmentedButton.styleFrom(
-            backgroundColor: Colors.white,
+            backgroundColor: _cardBg,
             foregroundColor: _muted,
-            selectedBackgroundColor: _coral,
+            selectedBackgroundColor: _teal,
             selectedForegroundColor: Colors.white,
             side: const BorderSide(color: Color(0xFFEAE3CE)),
             minimumSize: const Size(0, 46),
@@ -1630,7 +2475,9 @@ class _MyAdsSectionState extends State<MyAdsSection>
         Container(
             padding: const EdgeInsets.all(24),
             decoration: BoxDecoration(
-                color: Colors.white, borderRadius: BorderRadius.circular(20)),
+                color: _cardBg,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: _cardBorder)),
             child: Column(children: [
               Icon(_showSold ? Icons.sell_outlined : Icons.inventory_2_outlined,
                   size: 38, color: _teal),
@@ -1772,16 +2619,16 @@ class ProfileAvatar extends StatefulWidget {
   final bool showCamera;
   final VoidCallback? onTap;
   @override
-  State<ProfileAvatar> createState() => _ProfileAvatarState();
+  State<ProfileAvatar> createState() => ProfileAvatarState();
 }
 
-class _ProfileAvatarState extends State<ProfileAvatar> {
+class ProfileAvatarState extends State<ProfileAvatar> {
   late final _photo = FirebaseDatabase.instance
       .ref('policiais/${widget.userId}/profileImageBase64')
       .onValue;
   bool _saving = false;
 
-  Future<void> _choosePhoto() async {
+  Future<void> choosePhoto() async {
     final selected = await ImagePicker().pickImage(
       source: ImageSource.gallery,
       imageQuality: 70,
@@ -1837,7 +2684,7 @@ class _ProfileAvatarState extends State<ProfileAvatar> {
               bottom: -2,
               child: IconButton.filled(
                 tooltip: 'Adicionar foto de perfil',
-                onPressed: _saving ? null : _choosePhoto,
+                onPressed: _saving ? null : choosePhoto,
                 style: IconButton.styleFrom(
                   backgroundColor: _coral,
                   foregroundColor: Colors.white,
@@ -1951,9 +2798,8 @@ class AdminScreen extends StatelessWidget {
                 const AdminCategoriesPanel(),
                 const SizedBox(height: 24),
                 FilledButton.icon(
-                  onPressed: () => showModalBottomSheet<bool>(
+                  onPressed: () => showAdaptiveModal<bool>(
                     context: context,
-                    isScrollControlled: true,
                     backgroundColor: _paper,
                     builder: (_) => const AddProductSheet(
                       userId: '',
@@ -1998,7 +2844,7 @@ class AdminScreen extends StatelessWidget {
                   const Text('Nenhum anúncio publicado.',
                       style: TextStyle(color: _muted)),
                 ...products.map((product) => Card(
-                      color: Colors.white,
+                      color: _cardBg,
                       child: ListTile(
                         leading: SizedBox(
                             width: 48,
@@ -2025,9 +2871,8 @@ class AdminScreen extends StatelessWidget {
                             ),
                             IconButton(
                               tooltip: 'Editar anúncio',
-                              onPressed: () => showModalBottomSheet<bool>(
+                              onPressed: () => showAdaptiveModal<bool>(
                                 context: context,
-                                isScrollControlled: true,
                                 backgroundColor: _paper,
                                 builder: (_) => AddProductSheet(
                                   userId: product.ownerId,
@@ -2231,7 +3076,9 @@ class _AdminMetric extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
-            color: Colors.white, borderRadius: BorderRadius.circular(18)),
+            color: _cardBg,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: _cardBorder)),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Icon(icon, color: _teal),
           const SizedBox(height: 8),
@@ -2294,10 +3141,17 @@ class Product {
 
 Future<void> _showProductSheet(BuildContext context, Product product) {
   unawaited(_incrementProductView(product));
-  return showModalBottomSheet<void>(
+  if (isWideLayout(context)) {
+    return showDialog<void>(
+      context: context,
+      builder: (_) => Dialog.fullscreen(
+        backgroundColor: _paper,
+        child: ProductDetailSheet(product: product, fullScreen: true),
+      ),
+    );
+  }
+  return showAdaptiveModal<void>(
     context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
     // O próprio ProductDetailSheet desenha o fundo e os cantos.
     backgroundColor: Colors.transparent,
     elevation: 0,
@@ -2509,13 +3363,14 @@ class ProductCard extends StatelessWidget {
       borderRadius: BorderRadius.circular(22),
       child: Container(
           decoration: BoxDecoration(
-              color: Colors.white,
+              color: _cardBg,
               borderRadius: BorderRadius.circular(22),
+              border: Border.all(color: _cardBorder),
               boxShadow: const [
                 BoxShadow(
-                    color: Color(0x11000000),
-                    blurRadius: 12,
-                    offset: Offset(0, 4))
+                    color: Color(0x0A000000),
+                    blurRadius: 8,
+                    offset: Offset(0, 2))
               ]),
           clipBehavior: Clip.antiAlias,
           child:
@@ -2630,8 +3485,9 @@ class ProductCard extends StatelessWidget {
 }
 
 class ProductDetailSheet extends StatelessWidget {
-  const ProductDetailSheet({required this.product, super.key});
+  const ProductDetailSheet({required this.product, this.fullScreen = false, super.key});
   final Product product;
+  final bool fullScreen;
 
   Future<void> _contact(BuildContext context) async {
     var rawPhone = product.ownerPhone;
@@ -2660,57 +3516,72 @@ class ProductDetailSheet extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
+  Widget build(BuildContext context) => fullScreen
+      ? _desktopContent(context)
+      : LayoutBuilder(
         builder: (context, constraints) => ClipRRect(
           clipper: SheetClipper(constraints.maxHeight),
           child: Material(color: _paper, child: _content(context)),
         ),
       );
 
-  Widget _stat(IconData icon, Color color, int count, String singular,
-          String plural) =>
-      Row(mainAxisSize: MainAxisSize.min, children: [
-        Icon(icon, color: color),
-        const SizedBox(width: 6),
-        Text('$count ${count == 1 ? singular : plural}',
-            style: const TextStyle(color: _muted)),
-      ]);
+  Widget _desktopContent(BuildContext context) => SafeArea(
+        child: Row(children: [
+          Expanded(
+            flex: 3,
+            child: ColoredBox(
+              color: _ink,
+              child: SizedBox.expand(
+                child: ProductImageFrame(
+                  product: product,
+                  adaptHeight: true,
+                  fillAvailable: true,
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            flex: 2,
+            child: Column(children: [
+              Align(
+                alignment: Alignment.centerRight,
+                child: IconButton(
+                  tooltip: 'Fechar anúncio',
+                  onPressed: () => Navigator.of(context).pop(),
+                  icon: const Icon(Icons.close),
+                ),
+              ),
+              Expanded(child: SingleChildScrollView(child: _details(context))),
+              Padding(
+                padding: const EdgeInsets.all(20),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: _contactButton(context),
+                ),
+              ),
+            ]),
+          ),
+        ]),
+      );
 
-  Widget _content(BuildContext context) => SafeArea(
-        top: false,
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Flexible(
-            child: SingleChildScrollView(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Stack(alignment: Alignment.topCenter, children: [
-                    ProductImageFrame(product: product, adaptHeight: true),
-                    Container(
-                        margin: const EdgeInsets.only(top: 10),
-                        width: 42,
-                        height: 4,
-                        decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(4),
-                            boxShadow: const [
-                              BoxShadow(color: Colors.black45, blurRadius: 4)
-                            ])),
-                    Positioned(
-                      top: 8,
-                      right: 8,
-                      child: IconButton.filled(
-                        tooltip: 'Fechar anúncio',
-                        onPressed: () => Navigator.of(context).pop(),
-                        style: IconButton.styleFrom(
-                          backgroundColor: Colors.white.withOpacity(.94),
-                          foregroundColor: _ink,
-                        ),
-                        icon: const Icon(Icons.close),
-                      ),
-                    ),
-                  ]),
-                  Padding(
+  Widget _contactButton(BuildContext context) => FilledButton.icon(
+        onPressed: product.isSold ||
+                (product.ownerId.isEmpty && product.ownerPhone.isEmpty)
+            ? null
+            : () => _contact(context),
+        icon: Icon(product.isSold
+            ? Icons.check_circle_outline
+            : Icons.chat_bubble_outline),
+        label: Text(product.isSold
+            ? 'Anúncio vendido'
+            : 'Conversar com anunciante'),
+        style: FilledButton.styleFrom(
+            backgroundColor: _coral,
+            foregroundColor: Colors.white,
+            minimumSize: const Size.fromHeight(54)),
+      );
+
+  Widget _details(BuildContext context) => Padding(
                     padding: const EdgeInsets.fromLTRB(20, 16, 20, 10),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2786,7 +3657,52 @@ class ProductDetailSheet extends StatelessWidget {
                         ],
                       ],
                     ),
-                  ),
+                  );
+
+  Widget _stat(IconData icon, Color color, int count, String singular,
+          String plural) =>
+      Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(icon, color: color),
+        const SizedBox(width: 6),
+        Text('$count ${count == 1 ? singular : plural}',
+            style: const TextStyle(color: _muted)),
+      ]);
+
+  Widget _content(BuildContext context) => SafeArea(
+        top: false,
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Flexible(
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Stack(alignment: Alignment.topCenter, children: [
+                    ProductImageFrame(product: product, adaptHeight: true),
+                    Container(
+                        margin: const EdgeInsets.only(top: 10),
+                        width: 42,
+                        height: 4,
+                        decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(4),
+                            boxShadow: const [
+                              BoxShadow(color: Colors.black45, blurRadius: 4)
+                            ])),
+                    Positioned(
+                      top: 8,
+                      right: 8,
+                      child: IconButton.filled(
+                        tooltip: 'Fechar anúncio',
+                        onPressed: () => Navigator.of(context).pop(),
+                        style: IconButton.styleFrom(
+                          backgroundColor: Colors.white.withOpacity(.94),
+                          foregroundColor: _ink,
+                        ),
+                        icon: const Icon(Icons.close),
+                      ),
+                    ),
+                  ]),
+                  _details(context),
                 ],
               ),
             ),
@@ -2835,8 +3751,9 @@ class SheetClipper extends CustomClipper<RRect> {
 
 class ProductImageFrame extends StatefulWidget {
   const ProductImageFrame(
-      {required this.product, this.adaptHeight = false, super.key});
+      {required this.product, this.adaptHeight = false, this.fillAvailable = false, super.key});
   final Product product;
+  final bool fillAvailable;
 
   /// Com várias fotos, ajusta a altura à foto exibida.
   final bool adaptHeight;
@@ -2903,9 +3820,17 @@ class _ProductImageFrameState extends State<ProductImageFrame> {
         cover: _cover,
         count: product.imageCount,
         adaptHeight: widget.adaptHeight,
+        fillAvailable: widget.fillAvailable,
         // No celular basta deslizar.
         showArrows: widget.adaptHeight && isWideLayout(context),
         loadExtras: () => loadExtraPhotos(product.id, product.imagesRevision),
+        fallback: ProductImage(product: product)._placeholder(),
+      );
+    }
+    if (widget.fillAvailable) {
+      return Base64Image(
+        data: product.imageBase64,
+        fit: BoxFit.contain,
         fallback: ProductImage(product: product)._placeholder(),
       );
     }
@@ -3145,11 +4070,26 @@ class _AddProductSheetState extends State<AddProductSheet> {
           ...extraPhotos,
         });
       } else {
+        var ownerImage = '';
+        try {
+          final photo = await database
+              .child('users/$targetPhone/profileImageBase64')
+              .get();
+          ownerImage = photo.value?.toString() ?? '';
+        } catch (_) {}
+        final notificationId = database.child('notifications').push().key!;
         await database.update({
           'products/$id': {
             ...productData,
             'favoriteClicks': 0,
             'viewsCount': 0,
+            'createdAt': ServerValue.timestamp,
+          },
+          'notifications/$notificationId': {
+            'productId': id,
+            'productTitle': _title.text.trim(),
+            'ownerName': ownerName,
+            'ownerImageBase64': ownerImage,
             'createdAt': ServerValue.timestamp,
           },
           ...extraPhotos,

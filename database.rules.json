@@ -25,16 +25,23 @@
           ".write": "newData.exists() && data.parent().child('1').exists() && (!data.exists() || newData.parent().parent().parent().child('tentativas/' + $numero + '/at').val() === now)"
         },
         "displayName": {
-          ".write": "newData.isString() && newData.val().length <= 60 && newData.parent().parent().parent().child('tentativas/' + $numero + '/at').val() === now"
+          ".write": "newData.isString() && newData.val().length <= 60"
         },
         "unit": {
-          ".write": "newData.isString() && newData.val().length <= 80 && newData.parent().parent().parent().child('tentativas/' + $numero + '/at').val() === now"
+          ".write": "newData.isString() && newData.val().length <= 80"
         },
         "createdAt": { ".write": "!data.exists()" },
         "passwordSet": { ".write": "!data.exists() && newData.val() === true" },
         "profileImageBase64": { ".write": true },
         "favorites": { ".write": true },
-        "notificationsSeenAt": { ".write": true }
+        "notificationsSeenAt": { ".write": true },
+        "email": { ".write": "newData.isString() && newData.val().length <= 120" },
+        "cpf": { ".write": "newData.isString() && newData.val().length <= 14" },
+        "cep": { ".write": "newData.isString() && newData.val().length <= 9" },
+        "street": { ".write": "newData.isString() && newData.val().length <= 140" },
+        "complement": { ".write": "newData.isString() && newData.val().length <= 80" },
+        "neighborhood": { ".write": "newData.isString() && newData.val().length <= 80" },
+        "cityState": { ".write": "newData.isString() && newData.val().length <= 80" }
       }
     },
     "senhas": {

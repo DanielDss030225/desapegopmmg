@@ -127,4 +127,44 @@ void main() {
         tester.getTopLeft(find.text('https://a.com/b')) + const Offset(20, 5));
     expect(opened, [Uri.parse('https://a.com/b')]);
   });
+
+  test('transforma telefones brasileiros em link do WhatsApp', () {
+    expect(links('📲 (48) 99189-4077'), ['https://wa.me/5548991894077']);
+    expect(links('Chame +55 (48) 99189-4077!'),
+        ['https://wa.me/5548991894077']);
+    expect(links('Fixo: (31) 3333-4444 e cel 31 9 8888-7777.'), [
+      'https://wa.me/553133334444',
+      'https://wa.me/5531988887777',
+    ]);
+    expect(links('48991894077'), ['https://wa.me/5548991894077']);
+    expect(links('5548991894077'), ['https://wa.me/5548991894077']);
+  });
+
+  test('não transforma CPF, data, preço ou código em link de telefone', () {
+    for (final text in [
+      'CPF 123.456.789-00',
+      'Data 21/12/2026',
+      'R\$ 1.236,36',
+      'Código 12345678901234',
+      '00 99189-4077',
+      '20260101',
+    ]) {
+      expect(links(text), isEmpty, reason: text);
+    }
+  });
+
+  testWidgets('tocar no telefone abre o WhatsApp daquele número',
+      (tester) async {
+    final opened = <Uri>[];
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: WhatsAppText('Pode chamar ele:\n📲 (48) 99189-4077',
+            style: const TextStyle(), onLink: opened.add),
+      ),
+    ));
+    await tester.tapAt(
+        tester.getTopLeft(find.text('📲 (48) 99189-4077')) +
+            const Offset(90, 5));
+    expect(opened, [Uri.parse('https://wa.me/5548991894077')]);
+  });
 }

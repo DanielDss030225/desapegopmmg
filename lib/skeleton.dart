@@ -5,8 +5,10 @@ import 'package:flutter/material.dart';
 
 import 'layout.dart';
 
-const _base = Color(0xFFE6DFCA);
-const _highlight = Color(0xFFF6F2E6);
+const _base = Color(0xFFE5DECE);
+const _highlight = Color(0xFFF8F7F3);
+const _cardSurface = Color(0xFFF3F0E9);
+const _cardOutline = Color(0xFFE5DECE);
 
 /// Bloco com brilho animado que ocupa o lugar de um elemento em carregamento.
 /// Sem [width], ocupa toda a largura disponível.
@@ -80,9 +82,10 @@ class _SkeletonBoxState extends State<SkeletonBox>
 
 /// Imagem em base64 que mostra um skeleton até ser decodificada.
 class Base64Image extends StatefulWidget {
-  const Base64Image({required this.data, required this.fallback, super.key});
+  const Base64Image({required this.data, required this.fallback, this.fit = BoxFit.cover, super.key});
   final String data;
   final Widget fallback;
+  final BoxFit fit;
 
   @override
   State<Base64Image> createState() => _Base64ImageState();
@@ -114,14 +117,15 @@ class _Base64ImageState extends State<Base64Image> {
 
   @override
   Widget build(BuildContext context) =>
-      MemoryPhoto(bytes: _bytes, fallback: widget.fallback);
+      MemoryPhoto(bytes: _bytes, fallback: widget.fallback, fit: widget.fit);
 }
 
 /// Foto já em memória, com skeleton até ser decodificada.
 class MemoryPhoto extends StatelessWidget {
-  const MemoryPhoto({required this.bytes, required this.fallback, super.key});
+  const MemoryPhoto({required this.bytes, required this.fallback, this.fit = BoxFit.cover, super.key});
   final Uint8List? bytes;
   final Widget fallback;
+  final BoxFit fit;
 
   @override
   Widget build(BuildContext context) {
@@ -129,7 +133,7 @@ class MemoryPhoto extends StatelessWidget {
     if (bytes == null) return fallback;
     return Image.memory(
       bytes,
-      fit: BoxFit.cover,
+      fit: fit,
       frameBuilder: (_, child, frame, wasSynchronouslyLoaded) =>
           wasSynchronouslyLoaded || frame != null
               ? child
@@ -146,7 +150,9 @@ class ProductCardSkeleton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Container(
         decoration: BoxDecoration(
-            color: Colors.white, borderRadius: BorderRadius.circular(22)),
+            color: _cardSurface,
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(color: _cardOutline)),
         clipBehavior: Clip.antiAlias,
         child: const Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -216,8 +222,9 @@ class ListSkeleton extends StatelessWidget {
                 decoration: circle
                     ? null
                     : BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(18)),
+                        color: _cardSurface,
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(color: _cardOutline)),
                 child: Row(children: [
                   circle
                       ? const SkeletonBox.circle(40)

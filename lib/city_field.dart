@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'layout.dart';
 import 'municipios_mg.dart';
 
 const _accents = {
@@ -50,10 +51,8 @@ class CityField extends StatelessWidget {
   final bool enabled;
 
   Future<void> _open(BuildContext context) async {
-    final city = await showModalBottomSheet<String>(
+    final city = await showAdaptiveModal<String>(
       context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       builder: (_) => _CityPicker(selected: value),
     );

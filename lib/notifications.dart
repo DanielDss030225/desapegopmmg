@@ -3,10 +3,9 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-const _red = Color(0xFFB51F2B);
-const _gold = Color(0xFF8B7840);
+const _gold = Color(0xFF7D6C38);
 const _ink = Color(0xFF151412);
-const _muted = Color(0xFF706B5D);
+const _muted = Color(0xFF6B6556);
 
 /// Quantas notificações são buscadas, das mais recentes.
 const notificationsLimit = 30;
@@ -171,13 +170,14 @@ class NotificationBell extends StatelessWidget {
                 ? 'Notificações'
                 : 'Notificações ($unread não vistas)',
             onPressed: onTap,
-            color: _gold,
+            color: const Color(0xFF222019),
             iconSize: 28,
             icon: Badge(
               isLabelVisible: unread > 0,
-              backgroundColor: _red,
-              textColor: Colors.white,
-              label: Text(unread > 9 ? '9+' : '$unread'),
+              backgroundColor: const Color(0xFFEAC400),
+              textColor: _ink,
+              label: Text(unread > 9 ? '9+' : '$unread',
+                  style: const TextStyle(fontWeight: FontWeight.w700)),
               child: Icon(unread > 0
                   ? Icons.notifications
                   : Icons.notifications_outlined),
@@ -259,8 +259,11 @@ class _NotificationListState extends State<NotificationList> {
               final isNew = !own && n.createdAt > _seenBefore;
               return Material(
                 key: ValueKey(n.id),
-                color: isNew ? const Color(0xFFFBEDEA) : Colors.white,
-                borderRadius: BorderRadius.circular(18),
+                color: isNew ? const Color(0xFFEBE4D1) : const Color(0xFFF3F0E9),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(18),
+                  side: const BorderSide(color: Color(0xFFE5DECE)),
+                ),
                 clipBehavior: Clip.antiAlias,
                 child: ListTile(
                   contentPadding:
@@ -270,7 +273,8 @@ class _NotificationListState extends State<NotificationList> {
                   subtitle: Text(timeAgo(n.createdAt, now),
                       style: const TextStyle(color: _muted, fontSize: 12)),
                   trailing: isNew
-                      ? const Icon(Icons.circle, size: 10, color: _red)
+                      ? const Icon(Icons.circle,
+                          size: 10, color: Color(0xFF7D6C38))
                       : const Icon(Icons.chevron_right, color: _muted),
                   onTap: () => widget.onOpen(n),
                 ),

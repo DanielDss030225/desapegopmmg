@@ -16,6 +16,10 @@ final _url = RegExp(
     r'|(?:[a-z0-9-]+\.)+(?:com|net|org|app|br|me)(?![a-z0-9@.-]*@)(?![a-z0-9-])'
     r'(?:[/?#][^\s<>"]*)?',
     caseSensitive: false);
+/// Telefone brasileiro com DDD (com ou sem +55/parênteses/hífen/espaços).
+final _phone = RegExp(
+  r'(?:\+?55[\s.-]?)?(?:\([1-9][1-9]\)|[1-9][1-9])[\s.-]?(?:9[\s.-]?\d{4}|\d{4})[\s.-]?\d{4}',
+);
 final _bullet = RegExp(r'^\s*[*-] +(.+)$');
 final _numbered = RegExp(r'^\s*(\d{1,3}\.) +(.+)$');
 final _quote = RegExp(r'^> ?(.+)$');
@@ -203,15 +207,17 @@ int _closing(String text, int open) {
   return -1;
 }
 
-/// Link que começa em [start], sem a pontuação que apenas encerra a frase.
+/// Link (URL ou telefone WhatsApp) que começa em [start], sem a pontuação
+/// que apenas encerra a frase.
 ({String text, Uri uri})? _linkAt(String text, int start) {
+  final phone = _phoneAt(text, start);
   if (start > 0) {
     final previous = text[start - 1];
     // Evita começar no meio de uma palavra ou de um e-mail.
     if ('@.-/'.contains(previous) || _wordChar.hasMatch(previous)) return null;
   }
   var url = _url.matchAsPrefix(text, start)?[0];
-  if (url == null) return null;
+  if (url == null) return phone;
   while (url!.isNotEmpty) {
     final last = url[url.length - 1];
     final closesOutside = last == ')' && !url.contains('(');
@@ -220,6 +226,31 @@ int _closing(String text, int open) {
   }
   final hasScheme = url.toLowerCase().startsWith('http');
   final uri = Uri.tryParse(hasScheme ? url : 'https://$url');
-  if (uri == null || !uri.host.contains('.')) return null;
+  if (uri == null || !uri.host.contains('.')) return phone;
   return (text: url, uri: uri);
+}
+
+({String text, Uri uri})? _phoneAt(String text, int start) {
+  if (start > 0) {
+    final previous = text[start - 1];
+    if ('+/,.-@'.contains(previous) || _wordChar.hasMatch(previous)) {
+      return null;
+    }
+  }
+  final match = _phone.matchAsPrefix(text, start);
+  if (match == null) return null;
+  final end = match.end;
+  if (end < text.length && _wordChar.hasMatch(text[end])) return null;
+  final matched = match[0]!;
+  final digits = matched.replaceAll(RegExp(r'\D'), '');
+  final String waDigits;
+  if (digits.startsWith('55') &&
+      (digits.length == 12 || digits.length == 13)) {
+    waDigits = digits;
+  } else if (digits.length == 10 || digits.length == 11) {
+    waDigits = '55$digits';
+  } else {
+    return null;
+  }
+  return (text: matched, uri: Uri.parse('https://wa.me/$waDigits'));
 }

@@ -11,8 +11,8 @@ class AppBottomNav extends StatelessWidget {
       required this.onAnnounce,
       required this.onProfile,
       super.key});
-  static const barHeight = 72.0;
-  static const bumpHeight = 26.0;
+  static const barHeight = 58.0;
+  static const bumpHeight = 18.0;
 
   final bool catalogSelected;
   final VoidCallback onCatalog, onAnnounce, onProfile;
@@ -84,21 +84,21 @@ class _NavItem extends StatelessWidget {
             AnimatedContainer(
               duration: const Duration(milliseconds: 220),
               curve: Curves.easeOut,
-              width: 64,
-              height: 32,
+              width: 52,
+              height: 26,
               decoration: BoxDecoration(
                   color: selected
-                      ? colors.secondaryContainer
-                      : colors.secondaryContainer.withValues(alpha: 0),
-                  borderRadius: BorderRadius.circular(16)),
-              child:
-                  Icon(selected ? selectedIcon : icon, color: colors.onSurface),
+                      ? const Color(0xFFCAC3A9)
+                      : const Color(0x00CAC3A9),
+                  borderRadius: BorderRadius.circular(13)),
+              child: Icon(selected ? selectedIcon : icon,
+                  color: colors.onSurface, size: 21),
             ),
-            const SizedBox(height: 4),
+            const SizedBox(height: 3),
             Text(label,
                 maxLines: 1,
                 style: TextStyle(
-                    fontSize: 12,
+                    fontSize: 11,
                     color: colors.onSurface,
                     fontWeight: selected ? FontWeight.w700 : FontWeight.w500)),
           ]),
@@ -119,31 +119,31 @@ class _AnnounceButton extends StatelessWidget {
       button: true,
       child: InkResponse(
         onTap: onTap,
-        radius: 52,
+        radius: 44,
         child: SizedBox(
-          width: 104,
+          width: 84,
           height: AppBottomNav.barHeight + AppBottomNav.bumpHeight,
           child: Column(children: [
-            const SizedBox(height: 14),
+            const SizedBox(height: 8),
             Container(
-              width: 50,
-              height: 50,
+              width: 42,
+              height: 42,
               decoration: BoxDecoration(
                   color: colors.primary,
                   shape: BoxShape.circle,
                   boxShadow: [
                     BoxShadow(
-                        color: colors.primary.withValues(alpha: .35),
-                        blurRadius: 8,
-                        offset: const Offset(0, 3))
+                        color: colors.primary.withValues(alpha: .30),
+                        blurRadius: 6,
+                        offset: const Offset(0, 2))
                   ]),
-              child: const Icon(Icons.add, color: Colors.white, size: 32),
+              child: const Icon(Icons.add, color: Colors.white, size: 26),
             ),
-            const SizedBox(height: 5),
+            const SizedBox(height: 4),
             Text('Anunciar',
                 maxLines: 1,
                 style: TextStyle(
-                    fontSize: 12,
+                    fontSize: 11,
                     color: colors.onSurface,
                     fontWeight: FontWeight.w600)),
           ]),
@@ -161,9 +161,9 @@ class _NavPainter extends CustomPainter {
     final center = size.width / 2;
     return Path()
       ..moveTo(0, top)
-      ..lineTo(center - 78, top)
-      ..cubicTo(center - 50, top, center - 44, 0, center, 0)
-      ..cubicTo(center + 44, 0, center + 50, top, center + 78, top)
+      ..lineTo(center - 60, top)
+      ..cubicTo(center - 38, top, center - 34, 0, center, 0)
+      ..cubicTo(center + 34, 0, center + 38, top, center + 60, top)
       ..lineTo(size.width, top)
       ..lineTo(size.width, size.height)
       ..lineTo(0, size.height)
@@ -177,9 +177,9 @@ class _NavPainter extends CustomPainter {
       ..drawPath(
           shape.shift(const Offset(0, -1)),
           Paint()
-            ..color = const Color(0x33000000)
-            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5))
-      ..drawPath(shape, Paint()..color = Colors.white);
+            ..color = const Color(0x1F000000)
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4))
+      ..drawPath(shape, Paint()..color = const Color(0xFFF3F0E9));
   }
 
   // Ao lado do arco, os toques passam para o conteúdo que está atrás.

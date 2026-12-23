@@ -2,8 +2,16 @@ import 'package:flutter/material.dart';
 
 import 'layout.dart';
 
-/// Cabeçalho fixo. No celular, uma lupa revela o campo de pesquisa; no
-/// computador, ele fica sempre visível ao lado da logo, seguido do menu.
+const _headerBg = Color(0xFFCAC3A9);
+const _headerBarDark = Color(0xFF110C06);
+const _headerInk = Color(0xFF222019);
+const _headerActiveLine = Color(0xFF6E5E2D);
+const _headerSearchFill = Color(0xFFF3F0E9);
+const _headerSearchBorder = Color(0xFFB5AD91);
+
+/// Cabeçalho fixo inspirado no visual da Intranet PMMG. No celular, uma lupa
+/// revela o campo de pesquisa; no computador, ele fica sempre visível ao lado
+/// da logo, seguido do menu.
 class AppHeader extends StatefulWidget {
   const AppHeader(
       {required this.logo,
@@ -133,14 +141,26 @@ class AppHeaderState extends State<AppHeader>
                   textInputAction: TextInputAction.search,
                   decoration: InputDecoration(
                       isDense: true,
+                      filled: true,
+                      fillColor: _headerSearchFill,
                       hintText: 'Buscar anúncios',
                       prefixIcon:
-                          Icon(Icons.search, color: theme.colorScheme.primary),
+                          const Icon(Icons.search, color: _headerActiveLine),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(18),
+                        borderSide:
+                            const BorderSide(color: _headerSearchBorder),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(18),
+                        borderSide: const BorderSide(
+                            color: _headerActiveLine, width: 1.5),
+                      ),
                       suffixIcon: _text.text.isEmpty
                           ? null
                           : IconButton(
                               tooltip: 'Limpar pesquisa',
-                              icon: const Icon(Icons.close),
+                              icon: const Icon(Icons.close, color: _headerInk),
                               onPressed: close)),
                 ),
               ),
@@ -158,75 +178,132 @@ class AppHeaderState extends State<AppHeader>
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Material(
-      color: theme.scaffoldBackgroundColor,
-      elevation: 2,
-      shadowColor: Colors.black26,
+      color: _headerBg,
+      elevation: 0,
       surfaceTintColor: Colors.transparent,
-      child: SafeArea(
-        bottom: false,
-        child: widget.wide
-            ? _wideContent(theme)
-            : Column(mainAxisSize: MainAxisSize.min, children: [
-                SizedBox(
-                  height: 60,
-                  child: Padding(
-                    padding: const EdgeInsets.only(left: 12, right: 10),
-                    child: Row(children: [
-                      Expanded(
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: _logo(),
-                        ),
+      child: Stack(
+        alignment: Alignment.bottomCenter,
+        children: [
+          SafeArea(
+            bottom: false,
+            child: widget.wide
+                ? _wideContent(theme)
+                : Column(mainAxisSize: MainAxisSize.min, children: [
+                    SizedBox(
+                      height: 60,
+                      child: Padding(
+                        padding: const EdgeInsets.only(left: 12, right: 10),
+                        child: Row(children: [
+                          Expanded(
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: _logo(),
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: _open ? 'Fechar pesquisa' : 'Pesquisar',
+                            color: _headerInk,
+                            iconSize: 28,
+                            onPressed: _toggle,
+                            icon: AnimatedSwitcher(
+                              duration: _duration,
+                              transitionBuilder: (child, animation) =>
+                                  ScaleTransition(
+                                      scale: animation,
+                                      child: FadeTransition(
+                                          opacity: animation, child: child)),
+                              child: Icon(_open ? Icons.close : Icons.search,
+                                  key: ValueKey(_open)),
+                            ),
+                          ),
+                          if (widget.mobileAction != null) widget.mobileAction!,
+                        ]),
                       ),
-                      IconButton(
-                        tooltip: _open ? 'Fechar pesquisa' : 'Pesquisar',
-                        color: theme.colorScheme.primary,
-                        iconSize: 28,
-                        onPressed: _toggle,
-                        icon: AnimatedSwitcher(
-                          duration: _duration,
-                          transitionBuilder: (child, animation) =>
-                              ScaleTransition(
-                                  scale: animation,
-                                  child: FadeTransition(
-                                      opacity: animation, child: child)),
-                          child: Icon(_open ? Icons.close : Icons.search,
-                              key: ValueKey(_open)),
-                        ),
-                      ),
-                      if (widget.mobileAction != null) widget.mobileAction!,
-                    ]),
-                  ),
-                ),
-                SizeTransition(
-                  sizeFactor: _curve,
-                  child: FadeTransition(
-                    opacity: _curve,
-                    child: ExcludeSemantics(
-                      excluding: !_open,
-                      child: ExcludeFocus(
-                        excluding: !_open,
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(20, 4, 20, 14),
-                          child: TextField(
-                            controller: _text,
-                            focusNode: _focus,
-                            onChanged: widget.onSearch,
-                            textInputAction: TextInputAction.search,
-                            decoration: InputDecoration(
-                                hintText: 'Buscar anúncios',
-                                prefixIcon: Icon(Icons.search,
-                                    color: theme.colorScheme.primary)),
+                    ),
+                    SizeTransition(
+                      sizeFactor: _curve,
+                      child: FadeTransition(
+                        opacity: _curve,
+                        child: ExcludeSemantics(
+                          excluding: !_open,
+                          child: ExcludeFocus(
+                            excluding: !_open,
+                            child: Padding(
+                              padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
+                              child: TextField(
+                                controller: _text,
+                                focusNode: _focus,
+                                onChanged: widget.onSearch,
+                                textInputAction: TextInputAction.search,
+                                decoration: InputDecoration(
+                                  filled: true,
+                                  fillColor: _headerSearchFill,
+                                  hintText: 'Buscar anúncios',
+                                  prefixIcon: const Icon(Icons.search,
+                                      color: _headerActiveLine),
+                                  enabledBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(18),
+                                    borderSide: const BorderSide(
+                                        color: _headerSearchBorder),
+                                  ),
+                                  focusedBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(18),
+                                    borderSide: const BorderSide(
+                                        color: _headerActiveLine, width: 1.5),
+                                  ),
+                                ),
+                              ),
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                ),
-              ]),
+                  ]),
+          ),
+          const Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: 4,
+            child: IgnorePointer(
+              child: CustomPaint(painter: _HeaderAccentStripePainter()),
+            ),
+          ),
+        ],
       ),
     );
   }
+}
+
+class _HeaderAccentStripePainter extends CustomPainter {
+  const _HeaderAccentStripePainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.clipRect(Offset.zero & size);
+    canvas.drawRect(
+      Offset.zero & size,
+      Paint()..color = _headerBarDark,
+    );
+    // Pequenas listras diagonais cáqui no lado esquerdo, como na Intranet.
+    final khakiPaint = Paint()..color = _headerBg;
+    const stripeWidth = 4.5;
+    const gap = 4.5;
+    final skew = size.height;
+    final limit = (size.width * 0.22).clamp(90.0, 190.0);
+    for (var x = -skew; x < limit; x += stripeWidth + gap) {
+      final path = Path()
+        ..moveTo(x + skew, 0)
+        ..lineTo(x + skew + stripeWidth, 0)
+        ..lineTo(x + stripeWidth, size.height)
+        ..lineTo(x, size.height)
+        ..close();
+      canvas.drawPath(path, khakiPaint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
 /// Opção do menu no cabeçalho do computador.
@@ -244,7 +321,6 @@ class HeaderNavButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
     // Em janelas médias, só o ícone, para sobrar espaço para a pesquisa.
     final showLabel = MediaQuery.sizeOf(context).width >= 1180;
     return Semantics(
@@ -254,22 +330,34 @@ class HeaderNavButton extends StatelessWidget {
       child: Tooltip(
         message: showLabel ? '' : label,
         child: Material(
-          color: selected ? colors.secondaryContainer : Colors.transparent,
-          borderRadius: BorderRadius.circular(24),
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(4),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: onTap,
+            hoverColor: const Color(0x18000000),
             child: Container(
               height: 48,
               padding: const EdgeInsets.symmetric(horizontal: 12),
+              decoration: BoxDecoration(
+                border: Border(
+                  bottom: BorderSide(
+                    color: selected ? _headerActiveLine : Colors.transparent,
+                    width: 2.5,
+                  ),
+                ),
+              ),
               child: Row(mainAxisSize: MainAxisSize.min, children: [
                 IconTheme.merge(
-                    data: IconThemeData(color: colors.onSurface), child: icon),
+                    data: IconThemeData(
+                        color: selected ? const Color(0xFF151412) : _headerInk),
+                    child: icon),
                 if (showLabel) ...[
                   const SizedBox(width: 8),
                   Text(label,
                       style: TextStyle(
-                          color: colors.onSurface,
+                          color:
+                              selected ? const Color(0xFF151412) : _headerInk,
                           fontWeight:
                               selected ? FontWeight.w700 : FontWeight.w500)),
                 ],

@@ -20,16 +20,63 @@ double sidePadding(BuildContext context, double narrow) => isWideLayout(context)
     ? math.max(24, (MediaQuery.sizeOf(context).width - _contentMaxWidth) / 2)
     : narrow;
 
+/// Abre como painel inferior no celular e como modal centralizado no computador.
+Future<T?> showAdaptiveModal<T>({
+  required BuildContext context,
+  required WidgetBuilder builder,
+  Color? backgroundColor,
+  double? elevation,
+  bool useSafeArea = true,
+  double maxWidth = 560,
+}) {
+  if (isWideLayout(context)) {
+    final screenHeight = MediaQuery.sizeOf(context).height;
+    return showDialog<T>(
+      context: context,
+      barrierDismissible: true,
+      builder: (dialogContext) => Dialog(
+        backgroundColor: backgroundColor ??
+            Theme.of(dialogContext).scaffoldBackgroundColor,
+        surfaceTintColor: Colors.transparent,
+        elevation: elevation ?? 8,
+        insetPadding:
+            const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: maxWidth,
+            maxHeight: screenHeight * 0.88,
+          ),
+          child: builder(dialogContext),
+        ),
+      ),
+    );
+  }
+  return showModalBottomSheet<T>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: useSafeArea,
+    backgroundColor: backgroundColor,
+    elevation: elevation,
+    builder: builder,
+  );
+}
+
 /// Faixa horizontal que rola quando não cabe e, no computador, é centralizada.
 class HorizontalStrip extends StatelessWidget {
   const HorizontalStrip(
       {required this.itemCount,
       required this.itemBuilder,
       this.spacing = 10,
+      this.edgePadding = 0,
       super.key});
   final int itemCount;
   final Widget Function(int index) itemBuilder;
   final double spacing;
+
+  /// Folga antes do primeiro e depois do último item; rola junto com eles.
+  final double edgePadding;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -39,8 +86,11 @@ class HorizontalStrip extends StatelessWidget {
               scrollbars: false, dragDevices: PointerDeviceKind.values.toSet()),
           child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
+            padding: EdgeInsets.symmetric(horizontal: edgePadding),
             child: ConstrainedBox(
-              constraints: BoxConstraints(minWidth: constraints.maxWidth),
+              constraints: BoxConstraints(
+                  minWidth:
+                      math.max(0, constraints.maxWidth - edgePadding * 2)),
               child: Row(
                 mainAxisAlignment: isWideLayout(context)
                     ? MainAxisAlignment.center

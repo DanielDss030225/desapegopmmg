@@ -74,6 +74,7 @@ class PhotoCarousel extends StatefulWidget {
       required this.loadExtras,
       required this.fallback,
       this.adaptHeight = false,
+      this.fillAvailable = false,
       this.showArrows = false,
       super.key});
   final ProductPhoto cover;
@@ -83,6 +84,7 @@ class PhotoCarousel extends StatefulWidget {
 
   /// Ajusta a altura à foto exibida. Sem isso, mantém a proporção da capa.
   final bool adaptHeight;
+  final bool fillAvailable;
 
   /// Setas para passar e voltar as fotos com o mouse.
   final bool showArrows;
@@ -133,7 +135,8 @@ class _PhotoCarouselState extends State<PhotoCarousel> {
   Widget _page(int index) {
     final photo = _photo(index);
     if (photo != null) {
-      return MemoryPhoto(bytes: photo.bytes, fallback: widget.fallback);
+      return MemoryPhoto(bytes: photo.bytes, fallback: widget.fallback,
+          fit: widget.fillAvailable ? BoxFit.contain : BoxFit.cover);
     }
     if (_extras != null) return widget.fallback;
     if (_failed) {
@@ -157,7 +160,9 @@ class _PhotoCarouselState extends State<PhotoCarousel> {
         builder: (context, constraints) {
           final photo = widget.adaptHeight ? _photo(_index) : null;
           final ratio = (photo ?? widget.cover).ratio.clamp(.4, 3.0);
-          final height = constraints.maxWidth / ratio;
+          final height = widget.fillAvailable && constraints.hasBoundedHeight
+              ? constraints.maxHeight
+              : constraints.maxWidth / ratio;
           return AnimatedContainer(
             duration: const Duration(milliseconds: 220),
             curve: Curves.easeOut,

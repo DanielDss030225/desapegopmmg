@@ -190,7 +190,7 @@ void main() {
     expect(find.text('dentro $number'), findsOneWidget);
   });
 
-  testWidgets('edita os dados com a senha atual', (tester) async {
+  testWidgets('altera somente a senha com a senha atual', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(390, 1200);
     addTearDown(tester.view.reset);
@@ -199,7 +199,6 @@ void main() {
         linked: false,
         timestamp: 1,
         passwordHash: hashPassword(number, '12345A'));
-    db['telefones/31900000000/number'] = '222';
     PoliceUser? result;
     await tester.pumpWidget(MaterialApp(
         home: Scaffold(
@@ -217,53 +216,39 @@ void main() {
                     child: const Text('abrir'))))));
     await tester.tap(find.text('abrir'));
     await tester.pumpAndSettle();
+    expect(find.widgetWithText(TextField, 'Nome'), findsNothing);
+    expect(find.widgetWithText(TextField, 'Unidade'), findsNothing);
+    expect(find.widgetWithText(TextField, 'Telefone'), findsNothing);
+
     Future<void> type(String label, String text) =>
         tester.enterText(find.widgetWithText(TextField, label), text);
     Future<void> save(String? message) async {
-      await tester.ensureVisible(find.text('Salvar alterações'));
-      await tester.tap(find.text('Salvar alterações'));
+      await tester.ensureVisible(find.text('Salvar nova senha'));
+      await tester.tap(find.text('Salvar nova senha'));
       await tester.pumpAndSettle();
       if (message != null) expect(find.text(message), findsOneWidget);
     }
 
     await save('Digite sua senha atual para salvar.');
-    await type('Nome', 'Sgt Fulano');
-    await type('Unidade', '1 BPM');
     await type('Senha atual', '99999A');
-    await save('Senha atual incorreta.');
-    await type('Senha atual', '12345a');
-    await type('Telefone', '31900000000');
-    await save('Este telefone já está em uso.');
-    expect(db['policiais/$number/displayName'], isNull);
-
-    await type('Telefone', '31911112222');
-    await tester.tap(find.text('Trocar minha senha'));
-    await tester.pumpAndSettle();
     await type('Nova senha', '54321b');
+    await type('Repita a nova senha', '54321b');
+    await save('Senha atual incorreta.');
+
+    await type('Senha atual', '12345a');
+    await type('Nova senha', '123456');
+    await type('Repita a nova senha', '123456');
+    await save('A nova senha precisa ter 5 números e 1 letra.');
+
+    await type('Nova senha', '54321b');
+    await type('Repita a nova senha', '54321c');
+    await save('As novas senhas não são iguais.');
+
     await type('Repita a nova senha', '54321b');
     await save(null);
     expect((result!.name, result!.phone, result!.unit),
-        ('Sgt Fulano', '31911112222', '1 BPM'));
-    expect(db['policiais/$number/1'], 'CEL FULANO DA SILVA');
-    expect(db['policiais/$number/phone'], '31911112222');
-    expect(db['telefones/$phone'], isNull);
+        (first.user!.name, first.user!.phone, first.user!.unit));
     expect(db['senhas/$number'], hashPassword(number, '54321B'));
-    final loaded = await registry.load(number, '31911112222');
-    expect((loaded!.name, loaded.unit), ('Sgt Fulano', '1 BPM'));
     expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('administrador não troca o telefone', (tester) async {
-    await tester.pumpWidget(MaterialApp(
-        home: Scaffold(
-            body: EditProfileSheet(
-                user: const PoliceUser(
-                    number: number, name: 'Fulano', phone: adminPhone),
-                registry: registry,
-                passwords: FakePasswords(db),
-                timestamp: 1))));
-    final field =
-        tester.widget<TextField>(find.widgetWithText(TextField, 'Telefone'));
-    expect(field.enabled, isFalse);
   });
 }

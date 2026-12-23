@@ -284,4 +284,23 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.getRect(find.byKey(const ValueKey(7))).right, 400);
   });
+
+  testWidgets('categorias no celular: rolam até as bordas da tela',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(400, 300);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(
+      home: HorizontalStrip(
+          edgePadding: 20,
+          itemCount: 8,
+          itemBuilder: (i) => SizedBox(key: ValueKey(i), width: 70)),
+    ));
+    Rect item(int i) => tester.getRect(find.byKey(ValueKey(i)));
+    expect(tester.getRect(find.byType(SingleChildScrollView)).width, 400);
+    expect(item(0).left, 20);
+    await tester.drag(find.byType(HorizontalStrip), const Offset(-600, 0));
+    await tester.pumpAndSettle();
+    expect(item(7).right, 380);
+  });
 }
