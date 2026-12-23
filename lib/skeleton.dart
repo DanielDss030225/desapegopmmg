@@ -3,6 +3,8 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import 'layout.dart';
+
 const _base = Color(0xFFE6DFCA);
 const _highlight = Color(0xFFF6F2E6);
 
@@ -170,7 +172,7 @@ class ProductCardSkeleton extends StatelessWidget {
       );
 }
 
-/// Grade de duas colunas, igual à dos anúncios.
+/// Grade com as mesmas colunas da de anúncios.
 class ProductGridSkeleton extends StatelessWidget {
   const ProductGridSkeleton({super.key});
 
@@ -178,12 +180,16 @@ class ProductGridSkeleton extends StatelessWidget {
   Widget build(BuildContext context) => Semantics(
         label: 'Carregando anúncios',
         child: LayoutBuilder(builder: (context, constraints) {
-          final cardWidth = (constraints.maxWidth - 12) / 2;
+          final columns = gridColumns(context);
+          final spacing = isWideLayout(context) ? 20.0 : 12.0;
+          final cardWidth =
+              ((constraints.maxWidth - spacing * (columns - 1)) / columns)
+                  .floorToDouble();
           return Wrap(
-            spacing: 12,
-            runSpacing: 14,
+            spacing: spacing,
+            runSpacing: spacing + 2,
             children: [
-              for (var i = 0; i < 6; i++)
+              for (var i = 0; i < (columns == 4 ? 8 : 6); i++)
                 SizedBox(width: cardWidth, child: const ProductCardSkeleton()),
             ],
           );

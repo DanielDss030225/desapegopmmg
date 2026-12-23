@@ -83,4 +83,69 @@ void main() {
     expect(searches, ['moto', '']);
     expect(height(tester), 60);
   });
+
+  testWidgets('no computador, pesquisa e menu ficam sempre visíveis',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    var profile = 0;
+    Future<void> show(double width) async {
+      tester.view.physicalSize = Size(width, 700);
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: Column(children: [
+            AppHeader(
+                wide: width >= 900,
+                logo: const Brand(size: 27),
+                onLogoTap: () => home++,
+                onSearchOpened: () => opened++,
+                onSearch: searches.add,
+                actions: [
+                  HeaderNavButton(
+                      icon: const Icon(Icons.grid_view),
+                      label: 'Catálogo',
+                      selected: true,
+                      onTap: () {}),
+                  HeaderNavButton(
+                      icon: const Icon(Icons.person),
+                      label: 'Perfil',
+                      onTap: () => profile++),
+                ]),
+          ]),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    }
+
+    await show(1400);
+    await tester.pumpWidget(const SizedBox()); // fecha sem erro
+    expect(tester.takeException(), isNull);
+
+    await show(1400);
+    final field = tester.getRect(find.byType(TextField));
+    expect(field.left, greaterThan(tester.getRect(find.byType(Brand)).right));
+    expect(field.right, lessThan(tester.getRect(find.text('Catálogo')).left));
+    expect(find.byTooltip('Pesquisar'), findsNothing);
+    await tester.tap(find.text('Perfil'));
+    expect(profile, 1);
+
+    await tester.enterText(find.byType(TextField), 'moto');
+    await tester.pump();
+    expect(opened, 1);
+    expect(searches, ['moto']);
+
+    await show(900); // só ícones no menu
+    expect(find.text('Perfil'), findsNothing);
+    await tester.tap(find.byTooltip('Perfil'));
+    expect(profile, 2);
+
+    await show(400); // estreitar não esconde a pesquisa em andamento
+    expect(find.text('moto'), findsOneWidget);
+    expect(find.byTooltip('Fechar pesquisa'), findsOneWidget);
+
+    await show(1400);
+    await tester.tap(find.byTooltip('Limpar pesquisa'));
+    expect(searches.last, '');
+  });
 }

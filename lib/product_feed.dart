@@ -38,7 +38,9 @@ class ProductFeed<T> extends ChangeNotifier {
       this.pageSize = feedPageSize});
   final FeedPageSource<T> pageSource;
   final FeedItemSource<T> itemSource;
-  final int pageSize;
+
+  /// Pode mudar entre uma busca e outra (tela redimensionada, por exemplo).
+  int pageSize;
 
   final _entries = <String, FeedEntry<T>>{};
   final _pages = <_Page<T>>[];
@@ -69,9 +71,9 @@ class ProductFeed<T> extends ChangeNotifier {
     }
     _loading = true;
     _error = null;
-    final page = _Page<T>();
+    final page = _Page<T>(pageSize);
     _pages.add(page);
-    page.subscription = pageSource(_oldest, pageSize).listen(
+    page.subscription = pageSource(_oldest, page.limit).listen(
       (entries) => _onPage(page, entries),
       onError: (Object error) => _onError(page, error),
     );
@@ -89,13 +91,13 @@ class ProductFeed<T> extends ChangeNotifier {
 
     if (previous == null) {
       _loading = false;
-      _hasMore = entries.length >= pageSize;
+      _hasMore = entries.length >= page.limit;
       if (last != null) _oldest = last;
     } else {
       for (final entry in previous.where((e) => !ids.contains(e.id))) {
         // Quem sai da página foi empurrado por um registro novo se for mais
         // antigo que todos os que ficaram; caso contrário, foi excluído.
-        final pushedOut = entries.length >= pageSize &&
+        final pushedOut = entries.length >= page.limit &&
             last != null &&
             entry.compareTo(last) < 0;
         if (pushedOut) {
@@ -151,6 +153,8 @@ class ProductFeed<T> extends ChangeNotifier {
 }
 
 class _Page<T> {
+  _Page(this.limit);
+  final int limit;
   StreamSubscription<List<FeedEntry<T>>>? subscription;
 
   /// Nulo até a primeira resposta.

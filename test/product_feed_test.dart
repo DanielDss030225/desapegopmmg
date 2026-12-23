@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:desapego_pmmg/layout.dart';
 import 'package:desapego_pmmg/lazy_masonry_grid.dart';
 import 'package:desapego_pmmg/product_feed.dart';
 import 'package:flutter/material.dart';
@@ -205,5 +206,82 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       feed.dispose();
     });
+  });
+
+  testWidgets('no computador: 4 colunas e páginas de 24', (tester) async {
+    tester.view.physicalSize = const Size(1400, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (var i = 16; i <= 60; i++) {
+      db.put(i);
+    }
+    await tester.pumpWidget(MaterialApp(
+      home: SingleChildScrollView(
+        child: Builder(builder: (context) {
+          feed
+            ..pageSize = gridPageSize(context)
+            ..loadMore();
+          return ListenableBuilder(
+            listenable: feed,
+            builder: (_, __) => LazyMasonryGrid(
+              itemCount: feed.values.length,
+              hasMore: feed.hasMore,
+              onLoadMore: feed.loadMore,
+              itemBuilder: (i) =>
+                  SizedBox(height: 400, child: Text(feed.values[i])),
+            ),
+          );
+        }),
+      ),
+    ));
+    Future<void> settle() async {
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+    }
+
+    await settle();
+    expect(find.textContaining('item'), findsNWidgets(24));
+    expect(db.pageRequests, 1);
+    final top = tester.getTopLeft(find.text('item 60')).dy;
+    for (final item in ['item 59', 'item 58', 'item 57']) {
+      expect(tester.getTopLeft(find.text(item)).dy, top);
+    }
+    expect(tester.getTopLeft(find.text('item 56')).dy, greaterThan(top));
+
+    await tester.drag(
+        find.byType(SingleChildScrollView), const Offset(0, -1800));
+    await settle();
+    expect(find.textContaining('item'), findsNWidgets(48));
+    expect(db.pageRequests, 2);
+    await tester.pumpWidget(const SizedBox());
+    feed.dispose();
+  });
+
+  testWidgets('categorias: centralizadas no computador, roláveis no celular',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    Future<void> show(double width) async {
+      tester.view.physicalSize = Size(width, 300);
+      await tester.pumpWidget(MaterialApp(
+        home: HorizontalStrip(
+            itemCount: 8,
+            itemBuilder: (i) => SizedBox(key: ValueKey(i), width: 70)),
+      ));
+      expect(tester.takeException(), isNull);
+    }
+
+    await show(1000);
+    final left = tester.getRect(find.byKey(const ValueKey(0))).left;
+    final right = tester.getRect(find.byKey(const ValueKey(7))).right;
+    expect(left, closeTo(1000 - right, .1));
+    expect(left, greaterThan(100));
+
+    await show(400);
+    expect(tester.getRect(find.byKey(const ValueKey(0))).left, 0);
+    await tester.drag(find.byType(HorizontalStrip), const Offset(-300, 0));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(find.byKey(const ValueKey(7))).right, 400);
   });
 }

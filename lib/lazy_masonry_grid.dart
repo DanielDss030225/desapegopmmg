@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'layout.dart';
 import 'masonry_grid.dart';
-import 'product_feed.dart';
 import 'skeleton.dart';
 
 /// Grade que monta poucos cards por vez e revela os próximos quando a rolagem
@@ -31,13 +31,16 @@ class LazyMasonryGrid extends StatefulWidget {
 class _LazyMasonryGridState extends State<LazyMasonryGrid> {
   // Distância do fim, em pixels, em que os próximos começam a carregar.
   static const _threshold = 500.0;
-  int _visible = feedPageSize;
+  int _pageSize = 0;
+  int _visible = 0;
   ScrollPosition? _position;
   bool _checkScheduled = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _pageSize = gridPageSize(context);
+    if (_visible < _pageSize) _visible = _pageSize;
     final position = Scrollable.of(context).position;
     if (position != _position) {
       _position?.removeListener(_scheduleCheck);
@@ -48,7 +51,7 @@ class _LazyMasonryGridState extends State<LazyMasonryGrid> {
   @override
   void didUpdateWidget(covariant LazyMasonryGrid oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.resetKey != widget.resetKey) _visible = feedPageSize;
+    if (oldWidget.resetKey != widget.resetKey) _visible = _pageSize;
   }
 
   @override
@@ -76,7 +79,7 @@ class _LazyMasonryGridState extends State<LazyMasonryGrid> {
       return;
     }
     if (_visible < widget.itemCount) {
-      setState(() => _visible += feedPageSize);
+      setState(() => _visible += _pageSize);
     } else if (widget.hasMore) {
       widget.onLoadMore?.call();
     }
@@ -87,11 +90,17 @@ class _LazyMasonryGridState extends State<LazyMasonryGrid> {
     // Também cobre telas altas, em que os primeiros cards não enchem a página.
     _scheduleCheck();
     final count = _visible < widget.itemCount ? _visible : widget.itemCount;
-    return MasonryGrid(children: [
-      for (var i = 0; i < count; i++) widget.itemBuilder(i),
-      if (widget.hasMore && count == widget.itemCount)
-        for (var i = 0; i < 2; i++)
-          ProductCardSkeleton(key: ValueKey('carregando-$i')),
-    ]);
+    final wide = isWideLayout(context);
+    final columns = gridColumns(context);
+    return MasonryGrid(
+        columns: columns,
+        columnSpacing: wide ? 20 : 12,
+        itemSpacing: wide ? 20 : 14,
+        children: [
+          for (var i = 0; i < count; i++) widget.itemBuilder(i),
+          if (widget.hasMore && count == widget.itemCount)
+            for (var i = 0; i < columns; i++)
+              ProductCardSkeleton(key: ValueKey('carregando-$i')),
+        ]);
   }
 }

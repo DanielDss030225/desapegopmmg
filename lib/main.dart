@@ -14,6 +14,7 @@ import 'app_header.dart';
 import 'bottom_nav.dart';
 import 'category_icon.dart';
 import 'city_field.dart';
+import 'layout.dart';
 import 'lazy_masonry_grid.dart';
 import 'municipios_mg.dart';
 import 'product_feed.dart';
@@ -501,6 +502,12 @@ class _MainShellState extends State<MainShell> {
   // O mesmo, mas só para o catálogo.
   int _catalogVisits = 0;
   final _header = GlobalKey<AppHeaderState>();
+  // Uma única instância: assim o perfil não busca tudo de novo a cada letra
+  // digitada na pesquisa.
+  late final _profile = ProfileScreen(
+      userId: widget.userId,
+      userName: widget.userName,
+      userPhone: widget.userPhone);
 
   /// Ao vir do perfil, o catálogo recomeça do zero, com o carregamento inicial.
   void _showCatalog() {
@@ -515,6 +522,44 @@ class _MainShellState extends State<MainShell> {
     _header.currentState?.close();
     setState(() => _index = 1);
   }
+
+  void _showFavorites() => Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => FavoritesScreen(userId: widget.userId)));
+
+  /// Menu do cabeçalho no computador, no lugar da barra inferior.
+  List<Widget> _menu() => [
+        HeaderNavButton(
+            icon:
+                Icon(_index == 0 ? Icons.grid_view : Icons.grid_view_outlined),
+            label: 'Catálogo',
+            selected: _index == 0,
+            onTap: _showCatalog),
+        HeaderNavButton(
+            icon: const Icon(Icons.favorite_outline),
+            label: 'Favoritos',
+            onTap: _showFavorites),
+        HeaderNavButton(
+            icon: IgnorePointer(
+              child: ProfileAvatar(
+                  userId: widget.userId,
+                  userName: widget.userName,
+                  radius: 17,
+                  showCamera: false),
+            ),
+            label: 'Perfil',
+            selected: _index == 1,
+            onTap: _showProfile),
+        const SizedBox(width: 4),
+        FilledButton.icon(
+          onPressed: _announce,
+          icon: const Icon(Icons.add),
+          label: const Text('Anunciar'),
+          style: FilledButton.styleFrom(
+              backgroundColor: _coral,
+              foregroundColor: Colors.white,
+              minimumSize: const Size(0, 48)),
+        ),
+      ];
 
   void _reloadHome() => setState(() {
         _index = 0;
@@ -536,55 +581,59 @@ class _MainShellState extends State<MainShell> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-        // O arco da barra inferior passa por cima do conteúdo.
-        extendBody: true,
-        body: Column(children: [
-          AppHeader(
-            key: _header,
-            logo: const Brand(size: 27),
-            onLogoTap: _reloadHome,
-            // A pesquisa é do catálogo, mesmo quando aberta no perfil.
-            onSearchOpened: _showCatalog,
-            onSearch: (query) => setState(() => _query = query),
-          ),
-          Expanded(
-            // O cabeçalho já reserva o espaço da barra de status.
-            child: MediaQuery.removePadding(
-              context: context,
-              removeTop: true,
-              removeBottom: true,
-              child: Padding(
-                padding: EdgeInsets.only(
-                    bottom: AppBottomNav.barHeight +
-                        MediaQuery.paddingOf(context).bottom),
-                child: IndexedStack(
-                  key: ValueKey(_reloads),
-                  index: _index,
-                  children: [
-                    CatalogScreen(
-                      key: ValueKey(_catalogVisits),
-                      userId: widget.userId,
-                      userName: widget.userName,
-                      query: _query,
-                    ),
-                    ProfileScreen(
-                        userId: widget.userId,
-                        userName: widget.userName,
-                        userPhone: widget.userPhone),
-                  ],
-                ),
+  Widget build(BuildContext context) {
+    final wide = isWideLayout(context);
+    return Scaffold(
+      // O arco da barra inferior passa por cima do conteúdo.
+      extendBody: true,
+      body: Column(children: [
+        AppHeader(
+          key: _header,
+          wide: wide,
+          actions: wide ? _menu() : const [],
+          logo: const Brand(size: 27),
+          onLogoTap: _reloadHome,
+          // A pesquisa é do catálogo, mesmo quando aberta no perfil.
+          onSearchOpened: _showCatalog,
+          onSearch: (query) => setState(() => _query = query),
+        ),
+        Expanded(
+          // O cabeçalho já reserva o espaço da barra de status.
+          child: MediaQuery.removePadding(
+            context: context,
+            removeTop: true,
+            removeBottom: true,
+            child: Padding(
+              padding: EdgeInsets.only(
+                  bottom: (wide ? 0 : AppBottomNav.barHeight) +
+                      MediaQuery.paddingOf(context).bottom),
+              child: IndexedStack(
+                key: ValueKey(_reloads),
+                index: _index,
+                children: [
+                  CatalogScreen(
+                    key: ValueKey(_catalogVisits),
+                    userId: widget.userId,
+                    userName: widget.userName,
+                    query: _query,
+                  ),
+                  _profile,
+                ],
               ),
             ),
           ),
-        ]),
-        bottomNavigationBar: AppBottomNav(
-          catalogSelected: _index == 0,
-          onCatalog: _showCatalog,
-          onAnnounce: _announce,
-          onProfile: _showProfile,
         ),
-      );
+      ]),
+      bottomNavigationBar: wide
+          ? null
+          : AppBottomNav(
+              catalogSelected: _index == 0,
+              onCatalog: _showCatalog,
+              onAnnounce: _announce,
+              onProfile: _showProfile,
+            ),
+    );
+  }
 }
 
 class Brand extends StatelessWidget {
@@ -615,6 +664,7 @@ class CatalogScreen extends StatefulWidget {
 class _CatalogScreenState extends State<CatalogScreen> {
   final _scroll = ScrollController();
   final _feed = _createProductFeed();
+  bool _started = false;
   String _category = 'Todos';
   final Set<String> _favorites = {};
   StreamSubscription<DatabaseEvent>? _favoritesSubscription;
@@ -626,7 +676,6 @@ class _CatalogScreenState extends State<CatalogScreen> {
   @override
   void initState() {
     super.initState();
-    _feed.loadMore();
     _favoritesSubscription = FirebaseDatabase.instance
         .ref('users/${widget.userId}/favorites')
         .onValue
@@ -673,6 +722,16 @@ class _CatalogScreenState extends State<CatalogScreen> {
     }, onError: (Object _) {
       if (mounted) setState(() => _categoriesLoading = false);
     });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _feed.pageSize = gridPageSize(context);
+    if (!_started) {
+      _started = true;
+      _feed.loadMore();
+    }
   }
 
   @override
@@ -752,20 +811,18 @@ class _CatalogScreenState extends State<CatalogScreen> {
             }).toList();
             return CustomScrollView(controller: _scroll, slivers: [
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(20, 14, 20, 10),
+                padding: EdgeInsets.fromLTRB(
+                    sidePadding(context, 20), 14, sidePadding(context, 20), 10),
                 sliver: SliverToBoxAdapter(
                     child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                       SizedBox(
                           height: 94,
-                          child: ListView.separated(
-                              scrollDirection: Axis.horizontal,
+                          child: HorizontalStrip(
                               itemCount:
                                   _categoriesLoading ? 6 : _categories.length,
-                              separatorBuilder: (_, __) =>
-                                  const SizedBox(width: 10),
-                              itemBuilder: (_, i) {
+                              itemBuilder: (i) {
                                 if (_categoriesLoading) {
                                   return const SizedBox(
                                       width: 70,
@@ -851,10 +908,11 @@ class _CatalogScreenState extends State<CatalogScreen> {
                     ])),
               ),
               if (loading)
-                const SliverToBoxAdapter(
+                SliverToBoxAdapter(
                     child: Padding(
-                        padding: EdgeInsets.fromLTRB(16, 0, 16, 22),
-                        child: ProductGridSkeleton())),
+                        padding: EdgeInsets.fromLTRB(sidePadding(context, 16),
+                            0, sidePadding(context, 16), 22),
+                        child: const ProductGridSkeleton())),
               if (!_feed.hasMore && filtered.isEmpty)
                 SliverToBoxAdapter(
                     child: Padding(
@@ -868,7 +926,8 @@ class _CatalogScreenState extends State<CatalogScreen> {
               if (!loading && (filtered.isNotEmpty || hasMore))
                 SliverToBoxAdapter(
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 22),
+                    padding: EdgeInsets.fromLTRB(sidePadding(context, 16), 0,
+                        sidePadding(context, 16), 22),
                     child: LazyMasonryGrid(
                       itemCount: filtered.length,
                       hasMore: hasMore,
@@ -926,7 +985,8 @@ class ProfileScreen extends StatelessWidget {
                 ..sort((a, b) => b.createdAt.compareTo(a.createdAt)))
               : <Product>[];
           return ListView(
-              padding: const EdgeInsets.fromLTRB(20, 18, 20, 30),
+              padding: EdgeInsets.fromLTRB(
+                  sidePadding(context, 20), 18, sidePadding(context, 20), 30),
               children: [
                 Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1125,8 +1185,10 @@ class FavoritesScreen extends StatelessWidget {
                     .toList()
                 : <String>[];
             if (_isLoading(favoriteSnapshot)) {
-              return const SingleChildScrollView(
-                  padding: EdgeInsets.all(16), child: ProductGridSkeleton());
+              return SingleChildScrollView(
+                  padding: EdgeInsets.symmetric(
+                      horizontal: sidePadding(context, 16), vertical: 16),
+                  child: const ProductGridSkeleton());
             }
             if (favoriteIds.isEmpty) {
               return const Center(
@@ -1134,7 +1196,8 @@ class FavoritesScreen extends StatelessWidget {
                       style: TextStyle(color: _muted)));
             }
             return SingleChildScrollView(
-              padding: const EdgeInsets.all(16),
+              padding: EdgeInsets.symmetric(
+                  horizontal: sidePadding(context, 16), vertical: 16),
               child: LazyMasonryGrid(
                 itemCount: favoriteIds.length,
                 itemBuilder: (i) => _FavoriteCard(
@@ -1204,6 +1267,9 @@ class ProfileAvatar extends StatefulWidget {
 }
 
 class _ProfileAvatarState extends State<ProfileAvatar> {
+  late final _photo = FirebaseDatabase.instance
+      .ref('users/${widget.userId}/profileImageBase64')
+      .onValue;
   bool _saving = false;
 
   Future<void> _choosePhoto() async {
@@ -1241,9 +1307,7 @@ class _ProfileAvatarState extends State<ProfileAvatar> {
                 child: SizedBox.square(
                   dimension: widget.radius * 2,
                   child: StreamBuilder<DatabaseEvent>(
-                    stream: FirebaseDatabase.instance
-                        .ref('users/${widget.userId}/profileImageBase64')
-                        .onValue,
+                    stream: _photo,
                     builder: (context, snapshot) {
                       if (_isLoading(snapshot)) {
                         return const SkeletonBox.fill();
