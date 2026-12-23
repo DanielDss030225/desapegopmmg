@@ -114,6 +114,11 @@ void main() {
     await tap('Continuar');
     expect(find.text('Informe um número de telefone válido.'), findsOneWidget);
     await type('Número de telefone', phone);
+    expect(find.text('Número de polícia'), findsNothing);
+    await tap('Continuar');
+    expect(find.text('Número de polícia'), findsOneWidget);
+    await tap('Continuar');
+    expect(find.text('Informe seu número de polícia.'), findsOneWidget);
     await type('Número de polícia', '999');
     await tap('Continuar');
     expect(find.text('Militar ainda não cadastrado'), findsOneWidget);
@@ -140,8 +145,9 @@ void main() {
 
     await start();
     await type('Número de telefone', phone);
-    await type('Número de polícia', number);
     await tap('Continuar');
+    expect(find.text('Número de polícia'), findsNothing);
+    expect(find.textContaining('Fulano'), findsNothing);
     await type('Senha', '54321a');
     await tap('Entrar');
     expect(find.text('Senha incorreta.'), findsOneWidget);

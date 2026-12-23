@@ -13,6 +13,16 @@ const Map<String, String> categoryIconLabels = {
   'pets': 'Pets',
   'restaurant': 'Cozinha',
   'gun': 'Armamento',
+  'uniform': 'Fardamento',
+  'shoes': 'Calçados',
+  'watch': 'Relógios e acessórios',
+  'car': 'Carros',
+  'motorcycle': 'Motos',
+  'real_estate': 'Imóveis',
+  'tools': 'Ferramentas',
+  'games': 'Games',
+  'baby': 'Bebê e infantil',
+  'beauty': 'Beleza e saúde',
   'category': 'Outros',
 };
 
@@ -26,6 +36,14 @@ const Map<String, IconData> _icons = {
   'toys': Icons.toys,
   'pets': Icons.pets,
   'restaurant': Icons.restaurant,
+  'watch': Icons.watch_outlined,
+  'car': Icons.directions_car_outlined,
+  'motorcycle': Icons.two_wheeler_outlined,
+  'real_estate': Icons.home_work_outlined,
+  'tools': Icons.construction_outlined,
+  'games': Icons.sports_esports_outlined,
+  'baby': Icons.child_friendly_outlined,
+  'beauty': Icons.spa_outlined,
 };
 
 class CategoryIcon extends StatelessWidget {
@@ -41,15 +59,65 @@ class CategoryIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Uma categoria "Armamento" criada com o ícone genérico já ganha a pistola.
-    final isGun = iconKey == 'gun' ||
-        (!_icons.containsKey(iconKey) &&
-            name.trim().toLowerCase().startsWith('armament'));
-    if (isGun) {
-      // O Flutter não tem ícone de arma; o desenho é mais largo que os demais.
+    var key = iconKey;
+    if (!categoryIconLabels.containsKey(key) || key == 'category') {
+      // Categorias criadas com o ícone genérico ganham o próprio pelo nome.
+      final lowerName = name.trim().toLowerCase();
+      if (lowerName.startsWith('armament')) key = 'gun';
+      if (lowerName.startsWith('fardament')) key = 'uniform';
+      if (lowerName.startsWith(RegExp('cal[çc]ad'))) key = 'shoes';
+    }
+    // O Flutter não tem estes desenhos; a arma é mais larga que os demais.
+    if (key == 'gun') {
       return FaIcon(FontAwesomeIcons.gun, color: color, size: size * .82);
     }
-    return Icon(_icons[iconKey] ?? Icons.category_outlined,
+    if (key == 'uniform') {
+      return FaIcon(FontAwesomeIcons.vestPatches,
+          color: color, size: size * .86);
+    }
+    if (key == 'shoes') {
+      return CustomPaint(
+          size: Size.square(size),
+          painter: _ShoePainter(
+              color ?? IconTheme.of(context).color ?? Colors.black));
+    }
+    return Icon(_icons[key] ?? Icons.category_outlined,
         color: color, size: size);
   }
+}
+
+/// Tênis de perfil, desenhado numa grade de 24 x 24.
+class _ShoePainter extends CustomPainter {
+  const _ShoePainter(this.color);
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.scale(size.width / 24);
+    final pen = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.8
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    canvas.drawPath(
+        Path()
+          ..moveTo(2.5, 7)
+          ..quadraticBezierTo(5.5, 10, 9, 6)
+          ..lineTo(13.2, 10.6)
+          ..cubicTo(15.5, 12.6, 21.5, 11.8, 21.5, 16)
+          ..lineTo(21.5, 18.5)
+          ..lineTo(2.5, 18.5)
+          ..close()
+          ..moveTo(2.5, 15.4)
+          ..lineTo(21.3, 15.4)
+          ..moveTo(9.3, 10.6)
+          ..lineTo(11, 8.9)
+          ..moveTo(11.6, 12.6)
+          ..lineTo(13.2, 11),
+        pen);
+  }
+
+  @override
+  bool shouldRepaint(_ShoePainter old) => old.color != color;
 }

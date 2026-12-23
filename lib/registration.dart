@@ -167,6 +167,12 @@ class PoliceRegistry {
     );
   }
 
+  /// Número de polícia de quem já se cadastrou com este telefone, ou nulo.
+  Future<String?> numberFor(String phone) async {
+    final number = await read('telefones/$phone/number');
+    return number == null ? null : '$number';
+  }
+
   /// Lê só o que as regras liberam para quem ainda não entrou.
   Future<RegistrationCheck> check(
       {required String phone, required String number}) async {

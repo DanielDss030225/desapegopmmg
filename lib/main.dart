@@ -457,6 +457,8 @@ class _LoginScreenState extends State<LoginScreen> {
   _LoginStep _step = _LoginStep.identify;
   PoliceUser? _user;
   bool _linked = false;
+  // O número de polícia só é pedido quando o telefone não tem cadastro.
+  bool _askNumber = false;
   bool _loading = false;
   bool _showPassword = false;
   String? _error;
@@ -528,12 +530,21 @@ class _LoginScreenState extends State<LoginScreen> {
       };
 
   Future<void> _identify() async {
-    final phone = onlyDigits(_phone.text), number = onlyDigits(_number.text);
+    final phone = onlyDigits(_phone.text);
     if (phone.length < 10) {
       return _fail('Informe um número de telefone válido.');
     }
-    if (number.isEmpty) return _fail('Informe seu número de polícia.');
+    if (_askNumber && _number.text.isEmpty) {
+      return _fail('Informe seu número de polícia.');
+    }
     await _run(() async {
+      final number =
+          _askNumber ? _number.text : await _registry.numberFor(phone);
+      if (!mounted) return;
+      if (number == null) {
+        setState(() => _askNumber = true);
+        return;
+      }
       final result = await _registry.check(phone: phone, number: number);
       if (!mounted) return;
       setState(() {
@@ -597,6 +608,8 @@ class _LoginScreenState extends State<LoginScreen> {
 
   void _back() => setState(() {
         _step = _LoginStep.identify;
+        _askNumber = false;
+        _number.clear();
         _user = null;
         _error = null;
         _issue = null;
@@ -640,29 +653,41 @@ class _LoginScreenState extends State<LoginScreen> {
           enabled: !_loading,
           keyboardType: TextInputType.phone,
           inputFormatters: [BrazilianPhoneInputFormatter()],
-          onChanged: _clearMessages,
-          textInputAction: TextInputAction.next,
+          onChanged: (text) {
+            _clearMessages(text);
+            // Outro telefone pode já ter cadastro: confere de novo.
+            if (_askNumber) {
+              setState(() {
+                _askNumber = false;
+                _number.clear();
+              });
+            }
+          },
+          onSubmitted: (_) => _submit(),
           decoration: const InputDecoration(
               labelText: 'Número de telefone',
               hintText: '(31) 99999-9999',
               prefixIcon: Icon(Icons.phone_outlined)),
         ),
-        const SizedBox(height: 14),
-        TextField(
-          controller: _number,
-          enabled: !_loading,
-          keyboardType: TextInputType.number,
-          inputFormatters: [
-            FilteringTextInputFormatter.digitsOnly,
-            LengthLimitingTextInputFormatter(10),
-          ],
-          onChanged: _clearMessages,
-          onSubmitted: (_) => _submit(),
-          decoration: const InputDecoration(
-              labelText: 'Número de polícia',
-              hintText: 'Somente números, com o dígito',
-              prefixIcon: Icon(Icons.badge_outlined)),
-        ),
+        if (_askNumber) ...[
+          const SizedBox(height: 14),
+          TextField(
+            controller: _number,
+            enabled: !_loading,
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            inputFormatters: [
+              FilteringTextInputFormatter.digitsOnly,
+              LengthLimitingTextInputFormatter(10),
+            ],
+            onChanged: _clearMessages,
+            onSubmitted: (_) => _submit(),
+            decoration: const InputDecoration(
+                labelText: 'Número de polícia',
+                hintText: 'Somente números, com o dígito',
+                prefixIcon: Icon(Icons.badge_outlined)),
+          ),
+        ],
       ];
 
   List<Widget> _passwordFields(bool creating) => [
@@ -699,9 +724,11 @@ class _LoginScreenState extends State<LoginScreen> {
                       style: TextStyle(color: _muted, fontSize: 17)),
                   const SizedBox(height: 48),
                   Text(
-                      identifying
-                          ? 'Que bom ter você aqui!'
-                          : 'Olá, ${_user!.name}!',
+                      switch (_step) {
+                        _LoginStep.identify => 'Que bom ter você aqui!',
+                        _LoginStep.createPassword => 'Olá, ${_user!.name}!',
+                        _LoginStep.password => 'Que bom ter você de volta!',
+                      },
                       style: const TextStyle(
                           color: _ink,
                           fontSize: 27,
@@ -709,11 +736,13 @@ class _LoginScreenState extends State<LoginScreen> {
                   const SizedBox(height: 8),
                   Text(
                       switch (_step) {
-                        _LoginStep.identify =>
-                          'Informe seu telefone e seu número de polícia para entrar.',
+                        _LoginStep.identify => _askNumber
+                            ? 'Este telefone ainda não tem cadastro. Informe seu número de polícia para criar.'
+                            : 'Informe seu telefone para entrar.',
                         _LoginStep.createPassword =>
                           'Crie uma senha para proteger sua conta.',
-                        _LoginStep.password => 'Digite sua senha para entrar.',
+                        _LoginStep.password =>
+                          'Digite a senha do telefone ${formatPhone(_user!.phone)}.',
                       },
                       style: const TextStyle(color: _muted, height: 1.45)),
                   const SizedBox(height: 26),
@@ -724,11 +753,14 @@ class _LoginScreenState extends State<LoginScreen> {
                     const SizedBox(height: 16),
                     RegistrationIssueCard(
                       issue: issue,
-                      number: identifying ? _number.text : null,
+                      number: identifying && _number.text.isNotEmpty
+                          ? _number.text
+                          : null,
                       onContact: () => _openLink(
                           context,
                           issue.whatsAppUri(
-                              phone: _phone.text, number: _number.text)),
+                              phone: _phone.text,
+                              number: _user?.number ?? _number.text)),
                     ),
                   ],
                   if (_error != null) ...[
@@ -762,8 +794,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                   const SizedBox(height: 14),
                   if (identifying)
-                    const Text(
-                        'Se já tiver cadastro, entre com os mesmos dados.',
+                    const Text('Se já tiver cadastro, vamos pedir só a senha.',
                         textAlign: TextAlign.center,
                         style: TextStyle(color: _muted, fontSize: 13))
                   else
