@@ -1,0 +1,52 @@
+{
+  "rules": {
+    "categories": { ".read": true, ".write": true },
+    "products": {
+      ".read": true,
+      ".write": true,
+      ".indexOn": ["ownerId", "createdAt"]
+    },
+    "productImages": { ".read": true, ".write": true },
+    "notifications": {
+      ".read": true,
+      ".write": true,
+      ".indexOn": ["createdAt"]
+    },
+    "telefones": {
+      ".read": true,
+      "$telefone": {
+        ".write": "(!data.exists() && newData.exists()) || (data.exists() && (!newData.exists() || newData.child('number').val() === data.child('number').val()) && newData.parent().parent().child('tentativas/' + data.child('number').val() + '/at').val() === now)"
+      }
+    },
+    "policiais": {
+      "$numero": {
+        ".read": true,
+        "phone": {
+          ".write": "newData.exists() && data.parent().child('1').exists() && (!data.exists() || newData.parent().parent().parent().child('tentativas/' + $numero + '/at').val() === now)"
+        },
+        "displayName": {
+          ".write": "newData.isString() && newData.val().length <= 60 && newData.parent().parent().parent().child('tentativas/' + $numero + '/at').val() === now"
+        },
+        "unit": {
+          ".write": "newData.isString() && newData.val().length <= 80 && newData.parent().parent().parent().child('tentativas/' + $numero + '/at').val() === now"
+        },
+        "createdAt": { ".write": "!data.exists()" },
+        "passwordSet": { ".write": "!data.exists() && newData.val() === true" },
+        "profileImageBase64": { ".write": true },
+        "favorites": { ".write": true },
+        "notificationsSeenAt": { ".write": true }
+      }
+    },
+    "senhas": {
+      "$numero": {
+        ".write": "newData.isString() && root.child('policiais/' + $numero + '/1').exists() && (!data.exists() || newData.parent().parent().child('tentativas/' + $numero + '/at').val() === now)"
+      }
+    },
+    "tentativas": {
+      "$numero": {
+        ".write": "newData.child('hash').isString() && newData.child('hash').val() === root.child('senhas/' + $numero).val() && newData.child('at').val() === now"
+      }
+    },
+    "users": { "$telefone": { ".read": true } }
+  }
+}

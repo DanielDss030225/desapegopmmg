@@ -1,0 +1,30 @@
+{
+  "project_info": {
+    "project_number": "113957015395",
+    "firebase_url": "https://desapego-pmmg-default-rtdb.firebaseio.com",
+    "project_id": "desapego-pmmg",
+    "storage_bucket": "desapego-pmmg.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:113957015395:android:26d38f42930809892c8d56",
+        "android_client_info": {
+          "package_name": "br.com.desapegopmmg.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCmyRmgaLrS9JewNlltWeX88qeHubaNY0M"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

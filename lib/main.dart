@@ -11,15 +11,18 @@ import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'app_header.dart';
+import 'auth.dart';
 import 'bottom_nav.dart';
 import 'category_icon.dart';
 import 'city_field.dart';
+import 'edit_profile_sheet.dart';
 import 'layout.dart';
 import 'lazy_masonry_grid.dart';
 import 'municipios_mg.dart';
 import 'notifications.dart';
 import 'product_feed.dart';
 import 'product_images.dart';
+import 'registration.dart';
 import 'side_panel.dart';
 import 'skeleton.dart';
 import 'whatsapp_text.dart';
@@ -222,7 +225,7 @@ class DesapegoApp extends StatelessWidget {
             ),
           ),
         ),
-        home: const LoginScreen(),
+        home: const SessionGate(),
       );
 }
 
@@ -245,244 +248,555 @@ class StartupError extends StatelessWidget {
       );
 }
 
-class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key});
-  @override
-  State<LoginScreen> createState() => _LoginScreenState();
+Widget _shellFor(PoliceUser user, {bool startOnProfile = false}) => MainShell(
+    userId: user.number,
+    userName: user.name,
+    userPhone: user.phone,
+    userUnit: user.unit,
+    startOnProfile: startOnProfile);
+
+final _databaseRegistry = PoliceRegistry(
+  read: (path) async => (await FirebaseDatabase.instance.ref(path).get()).value,
+  write: (values) => FirebaseDatabase.instance.ref().update(values),
+);
+
+Future<void> _editProfile(BuildContext context, PoliceUser user) async {
+  final updated = await showModalBottomSheet<PoliceUser>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: _paper,
+    builder: (_) => EditProfileSheet(
+        user: user,
+        registry: _databaseRegistry,
+        timestamp: ServerValue.timestamp),
+  );
+  if (updated == null) return;
+  await Session.save(number: updated.number, phone: updated.phone);
+  // O nome e o telefone também aparecem nos anúncios da pessoa.
+  unawaited(_syncProducts(updated));
+  if (!context.mounted) return;
+  _showBaseMessage(context, 'Dados atualizados.');
+  Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(
+          builder: (_) => _shellFor(updated, startOnProfile: true)),
+      (_) => false);
 }
 
-class _LoginScreenState extends State<LoginScreen> {
-  final _name = TextEditingController();
-  final _phone = TextEditingController();
-  bool _loading = false;
-  bool _needsName = false;
-  String? _error;
+/// Liga ao número de polícia os anúncios que ainda estão no telefone (de
+/// antes da mudança, ou publicados pelo administrador antes do cadastro).
+Future<void> _syncProducts(PoliceUser user) async {
+  try {
+    final database = FirebaseDatabase.instance.ref();
+    for (final owner in {user.phone, user.number}) {
+      final products = await database
+          .child('products')
+          .orderByChild('ownerId')
+          .equalTo(owner)
+          .get();
+      for (final child in products.children) {
+        final data = child.value;
+        if (data is! Map ||
+            (data['ownerId'] == user.number &&
+                data['ownerName'] == user.name &&
+                data['ownerPhone'] == user.phone)) {
+          continue;
+        }
+        final notice = await database.child('notifications/${child.key}').get();
+        await database.update({
+          'products/${child.key}/ownerId': user.number,
+          'products/${child.key}/ownerName': user.name,
+          'products/${child.key}/ownerPhone': user.phone,
+          if (notice.exists) ...{
+            'notifications/${child.key}/ownerId': user.number,
+            'notifications/${child.key}/ownerName': user.name,
+          },
+        });
+      }
+    }
+  } catch (error) {
+    debugPrint('Anúncios não atualizados: $error');
+  }
+}
+
+Future<void> _logout(BuildContext context) async {
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: const Text('Sair da conta?'),
+      content:
+          const Text('Para entrar de novo, você vai precisar da sua senha.'),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancelar')),
+        FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Sair')),
+      ],
+    ),
+  );
+  if (confirmed != true || !context.mounted) return;
+  try {
+    await Session.clear();
+  } catch (_) {
+    if (context.mounted) {
+      _showBaseMessage(context, 'Não foi possível sair. Tente novamente.');
+    }
+    return;
+  }
+  if (!context.mounted) return;
+  Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const LoginScreen()), (_) => false);
+}
+
+/// Quem ficou conectado neste aparelho, ou nulo se for preciso entrar.
+Future<PoliceUser?> _restoreSession() async {
+  final session = await Session.read();
+  if (session == null) return null;
+  final (:number, :phone) = session;
+  final (user, linkedPhone) = await (
+    _databaseRegistry.load(number, phone),
+    _databaseRegistry.read('policiais/$number/phone')
+  ).wait.timeout(const Duration(seconds: 15));
+  if (user == null || '$linkedPhone' != phone) {
+    // Saiu da lista, trocou o telefone em outro aparelho ou teve o cadastro
+    // desfeito pelo administrador.
+    await Session.clear();
+    return null;
+  }
+  return user;
+}
+
+/// Primeira tela: entra direto quando a pessoa não saiu da conta.
+class SessionGate extends StatefulWidget {
+  const SessionGate(
+      {this.restore = _restoreSession,
+      this.shellBuilder = _shellFor,
+      this.login = const LoginScreen(),
+      super.key});
+  final Future<PoliceUser?> Function() restore;
+  final Widget Function(PoliceUser user) shellBuilder;
+  final Widget login;
+  @override
+  State<SessionGate> createState() => _SessionGateState();
+}
+
+class _SessionGateState extends State<SessionGate> {
+  bool _failed = false;
 
   @override
-  void dispose() {
-    _name.dispose();
-    _phone.dispose();
-    super.dispose();
+  void initState() {
+    super.initState();
+    _restore();
   }
 
-  String? _normalizedPhone() {
-    final phone = _phone.text.replaceAll(RegExp(r'\D'), '');
-    return phone.length >= 10 ? phone : null;
-  }
-
-  void _openProfile(String userId, Map<String, dynamic> profile) {
-    if (!mounted) return;
-    final name = (profile['name'] ?? '').toString();
-    final phone = (profile['phone'] ?? userId).toString();
-    unawaited(_syncProductsToUser(phone, name));
-    Navigator.of(context).pushReplacement(MaterialPageRoute(
-      builder: (_) => MainShell(
-        userId: userId,
-        userName: name,
-        userPhone: phone,
-      ),
-    ));
-  }
-
-  Future<void> _syncProductsToUser(String phone, String name) async {
+  Future<void> _restore() async {
     try {
-      final snapshot = await FirebaseDatabase.instance
-          .ref('products')
-          .orderByChild('ownerId')
-          .equalTo(phone)
-          .get();
-      for (final child in snapshot.children) {
-        if (child.key == null) continue;
-        await FirebaseDatabase.instance.ref('products/${child.key}').update({
-          'ownerName': name,
-          'ownerPhone': phone,
-        });
-      }
-    } catch (_) {}
-  }
-
-  Future<void> _lookupPhone() async {
-    final phone = _normalizedPhone();
-    if (phone == null) {
-      setState(() => _error = 'Informe um número de telefone válido.');
-      return;
-    }
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final snapshot =
-          await FirebaseDatabase.instance.ref('users/$phone').get();
-      if (snapshot.exists && snapshot.value is Map) {
-        _openProfile(phone, Map<String, dynamic>.from(snapshot.value as Map));
-      } else if (mounted) {
-        setState(() {
-          _needsName = true;
-          _error = null;
-        });
-      }
-    } on FirebaseException catch (error) {
-      final hint = error.code == 'permission-denied'
-          ? 'O Realtime Database negou acesso. Confira as regras de leitura e gravação.'
-          : 'Erro no Firebase (${error.code}): ${error.message ?? 'tente novamente.'}';
-      setState(() => _error = hint);
+      final user = await widget.restore();
+      if (!mounted) return;
+      Navigator.of(context).pushReplacement(PageRouteBuilder(
+          pageBuilder: (_, __, ___) =>
+              user == null ? widget.login : widget.shellBuilder(user),
+          transitionsBuilder: (_, animation, __, child) =>
+              FadeTransition(opacity: animation, child: child)));
     } catch (error) {
-      setState(() => _error = 'Falha ao entrar: $error');
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  Future<void> _register() async {
-    final phone = _normalizedPhone();
-    final name = _name.text.trim();
-    if (phone == null) {
-      setState(() => _error = 'Informe um número de telefone válido.');
-      return;
-    }
-    if (name.length < 2) {
-      setState(() => _error = 'Digite seu nome para criar o cadastro.');
-      return;
-    }
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final userRef = FirebaseDatabase.instance.ref('users/$phone');
-      // Verifica novamente para não substituir um cadastro feito em paralelo.
-      final existing = await userRef.get();
-      if (existing.exists && existing.value is Map) {
-        _openProfile(phone, Map<String, dynamic>.from(existing.value as Map));
-        return;
-      }
-      final profile = {
-        'name': name,
-        'phone': phone,
-        'createdAt': ServerValue.timestamp,
-      };
-      await userRef.set(profile);
-      _openProfile(phone, {'name': name, 'phone': phone});
-    } on FirebaseException catch (error) {
-      final hint = error.code == 'permission-denied'
-          ? 'O Realtime Database negou o cadastro. Confira as regras de gravação.'
-          : 'Erro no Firebase (${error.code}): ${error.message ?? 'tente novamente.'}';
-      setState(() => _error = hint);
-    } catch (error) {
-      setState(() => _error = 'Falha ao cadastrar: $error');
-    } finally {
-      if (mounted) setState(() => _loading = false);
+      debugPrint('Sessão não restaurada: $error');
+      // Continua conectado: basta tentar de novo.
+      if (mounted) setState(() => _failed = true);
     }
   }
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        body: SafeArea(
-          child: Center(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 24),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 440),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const SizedBox(height: 28),
-                    const Brand(size: 48),
-                    const SizedBox(height: 8),
-                    const Text('Encontre algo que combina com você',
-                        style: TextStyle(color: _muted, fontSize: 17)),
-                    const SizedBox(height: 48),
-                    const Text('Que bom ter você aqui!',
-                        style: TextStyle(
-                            color: _ink,
-                            fontSize: 27,
-                            fontWeight: FontWeight.w800)),
-                    const SizedBox(height: 8),
-                    const Text('Informe seu telefone para começar.',
-                        style: TextStyle(color: _muted, height: 1.45)),
-                    const SizedBox(height: 26),
-                    TextField(
-                      controller: _phone,
-                      keyboardType: TextInputType.phone,
-                      inputFormatters: [BrazilianPhoneInputFormatter()],
-                      onChanged: (_) {
-                        if (_needsName || _error != null) {
-                          setState(() {
-                            _name.clear();
-                            _needsName = false;
-                            _error = null;
-                          });
-                        }
+        body: Center(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Brand(size: 40),
+            const SizedBox(height: 28),
+            if (!_failed)
+              const CircularProgressIndicator(color: _coral)
+            else ...[
+              const Text('Não foi possível conectar.',
+                  style: TextStyle(color: _muted)),
+              const SizedBox(height: 12),
+              FilledButton(
+                  onPressed: () {
+                    setState(() => _failed = false);
+                    _restore();
+                  },
+                  child: const Text('Tentar novamente')),
+            ],
+          ]),
+        ),
+      );
+}
+
+enum _LoginStep { identify, createPassword, password }
+
+class LoginScreen extends StatefulWidget {
+  const LoginScreen(
+      {this.registry,
+      this.passwords = const DatabasePasswords(),
+      this.onEntered,
+      super.key});
+
+  /// Só são informados nos testes.
+  final PoliceRegistry? registry;
+  final PasswordChecker passwords;
+  final ValueChanged<PoliceUser>? onEntered;
+  @override
+  State<LoginScreen> createState() => _LoginScreenState();
+}
+
+class _LoginScreenState extends State<LoginScreen> {
+  final _phone = TextEditingController();
+  final _number = TextEditingController();
+  final _password = TextEditingController();
+  final _confirmation = TextEditingController();
+  late final _registry = widget.registry ?? _databaseRegistry;
+  _LoginStep _step = _LoginStep.identify;
+  PoliceUser? _user;
+  bool _linked = false;
+  bool _loading = false;
+  bool _showPassword = false;
+  String? _error;
+  RegistrationIssue? _issue;
+
+  @override
+  void dispose() {
+    _phone.dispose();
+    _number.dispose();
+    _password.dispose();
+    _confirmation.dispose();
+    super.dispose();
+  }
+
+  void _clearMessages(String _) {
+    if (_error == null && _issue == null) return;
+    setState(() {
+      _error = null;
+      _issue = null;
+    });
+  }
+
+  void _submit() {
+    if (_loading) return;
+    switch (_step) {
+      case _LoginStep.identify:
+        _identify();
+      case _LoginStep.createPassword:
+        _createPassword();
+      case _LoginStep.password:
+        _signIn();
+    }
+  }
+
+  void _fail(String message) => setState(() {
+        _issue = null;
+        _error = message;
+      });
+
+  /// Executa [action] mostrando o carregamento e traduzindo os erros.
+  Future<void> _run(Future<void> Function() action) async {
+    setState(() {
+      _loading = true;
+      _error = null;
+      _issue = null;
+    });
+    try {
+      await action();
+    } on TimeoutException {
+      if (mounted) {
+        _fail('Sem conexão. Confira a internet e tente de novo.');
+      }
+    } on FirebaseException catch (error) {
+      if (mounted) _fail(_firebaseMessage(error));
+    } catch (error) {
+      if (mounted) _fail('Falha ao entrar: $error');
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  String _firebaseMessage(FirebaseException error) => switch (error.code) {
+        'permission-denied' =>
+          'O Realtime Database negou acesso. Confira as regras de leitura e gravação.',
+        'network-request-failed' =>
+          'Sem conexão. Confira a internet e tente de novo.',
+        _ =>
+          'Erro no Firebase (${error.code}): ${error.message ?? 'tente novamente.'}',
+      };
+
+  Future<void> _identify() async {
+    final phone = onlyDigits(_phone.text), number = onlyDigits(_number.text);
+    if (phone.length < 10) {
+      return _fail('Informe um número de telefone válido.');
+    }
+    if (number.isEmpty) return _fail('Informe seu número de polícia.');
+    await _run(() async {
+      final result = await _registry.check(phone: phone, number: number);
+      if (!mounted) return;
+      setState(() {
+        _issue = result.issue;
+        _user = result.user;
+        _linked = result.linked;
+        if (result.user != null) {
+          _step = result.hasPassword
+              ? _LoginStep.password
+              : _LoginStep.createPassword;
+        }
+      });
+    });
+  }
+
+  Future<void> _createPassword() async {
+    if (!isValidPassword(_password.text)) {
+      return _fail('A senha precisa ter 5 números e 1 letra.');
+    }
+    final password = normalizePassword(_password.text);
+    if (password != normalizePassword(_confirmation.text)) {
+      return _fail('As senhas não são iguais.');
+    }
+    final user = _user!;
+    await _run(() async {
+      await _registry
+          .register(user,
+              linked: _linked,
+              timestamp: ServerValue.timestamp,
+              passwordHash: hashPassword(user.number, password))
+          .timeout(const Duration(seconds: 20));
+      await Session.save(number: user.number, phone: user.phone);
+      _open(user);
+    });
+  }
+
+  Future<void> _signIn() async {
+    if (!isValidPassword(_password.text)) {
+      return _fail('A senha tem 5 números e 1 letra.');
+    }
+    final user = _user!;
+    await _run(() async {
+      final ok = await widget.passwords.check(user.number,
+          hashPassword(user.number, normalizePassword(_password.text)));
+      if (ok) {
+        await Session.save(number: user.number, phone: user.phone);
+        _open(user);
+      } else if (mounted) {
+        _fail('Senha incorreta.');
+      }
+    });
+  }
+
+  void _open(PoliceUser user) {
+    if (!mounted) return;
+    if (widget.onEntered case final onEntered?) return onEntered(user);
+    unawaited(_syncProducts(user));
+    Navigator.of(context)
+        .pushReplacement(MaterialPageRoute(builder: (_) => _shellFor(user)));
+  }
+
+  void _back() => setState(() {
+        _step = _LoginStep.identify;
+        _user = null;
+        _error = null;
+        _issue = null;
+        _showPassword = false;
+        _password.clear();
+        _confirmation.clear();
+      });
+
+  Widget _passwordField(TextEditingController controller, String label,
+          {bool last = true}) =>
+      TextField(
+        key: ValueKey(label),
+        controller: controller,
+        enabled: !_loading,
+        autofocus: controller == _password,
+        obscureText: !_showPassword,
+        autocorrect: false,
+        enableSuggestions: false,
+        keyboardType: TextInputType.visiblePassword,
+        textInputAction: last ? TextInputAction.done : TextInputAction.next,
+        inputFormatters: [
+          FilteringTextInputFormatter.allow(RegExp('[0-9A-Za-z]')),
+          LengthLimitingTextInputFormatter(6),
+        ],
+        onChanged: _clearMessages,
+        onSubmitted: last ? (_) => _submit() : null,
+        decoration: InputDecoration(
+            labelText: label,
+            prefixIcon: const Icon(Icons.lock_outline),
+            suffixIcon: IconButton(
+                tooltip: _showPassword ? 'Ocultar senha' : 'Mostrar senha',
+                onPressed: () => setState(() => _showPassword = !_showPassword),
+                icon: Icon(_showPassword
+                    ? Icons.visibility_off_outlined
+                    : Icons.visibility_outlined))),
+      );
+
+  List<Widget> _identifyFields() => [
+        TextField(
+          controller: _phone,
+          enabled: !_loading,
+          keyboardType: TextInputType.phone,
+          inputFormatters: [BrazilianPhoneInputFormatter()],
+          onChanged: _clearMessages,
+          textInputAction: TextInputAction.next,
+          decoration: const InputDecoration(
+              labelText: 'Número de telefone',
+              hintText: '(31) 99999-9999',
+              prefixIcon: Icon(Icons.phone_outlined)),
+        ),
+        const SizedBox(height: 14),
+        TextField(
+          controller: _number,
+          enabled: !_loading,
+          keyboardType: TextInputType.number,
+          inputFormatters: [
+            FilteringTextInputFormatter.digitsOnly,
+            LengthLimitingTextInputFormatter(10),
+          ],
+          onChanged: _clearMessages,
+          onSubmitted: (_) => _submit(),
+          decoration: const InputDecoration(
+              labelText: 'Número de polícia',
+              hintText: 'Somente números, com o dígito',
+              prefixIcon: Icon(Icons.badge_outlined)),
+        ),
+      ];
+
+  List<Widget> _passwordFields(bool creating) => [
+        _passwordField(_password, creating ? 'Crie uma senha' : 'Senha',
+            last: !creating),
+        if (creating) ...[
+          const SizedBox(height: 14),
+          _passwordField(_confirmation, 'Repita a senha'),
+          const SizedBox(height: 8),
+          const Text(
+              '6 caracteres: 5 números e 1 letra, em qualquer posição. Exemplo de formato: 00000A.',
+              style: TextStyle(color: _muted, fontSize: 13)),
+        ],
+      ];
+
+  @override
+  Widget build(BuildContext context) {
+    final creating = _step == _LoginStep.createPassword;
+    final identifying = _step == _LoginStep.identify;
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 440),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const SizedBox(height: 28),
+                  const Brand(size: 48),
+                  const SizedBox(height: 8),
+                  const Text('Encontre algo que combina com você',
+                      style: TextStyle(color: _muted, fontSize: 17)),
+                  const SizedBox(height: 48),
+                  Text(
+                      identifying
+                          ? 'Que bom ter você aqui!'
+                          : 'Olá, ${_user!.name}!',
+                      style: const TextStyle(
+                          color: _ink,
+                          fontSize: 27,
+                          fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 8),
+                  Text(
+                      switch (_step) {
+                        _LoginStep.identify =>
+                          'Informe seu telefone e seu número de polícia para entrar.',
+                        _LoginStep.createPassword =>
+                          'Crie uma senha para proteger sua conta.',
+                        _LoginStep.password => 'Digite sua senha para entrar.',
                       },
-                      decoration: const InputDecoration(
-                          labelText: 'Número de telefone',
-                          hintText: '(11) 99999-9999',
-                          prefixIcon: Icon(Icons.phone_outlined)),
+                      style: const TextStyle(color: _muted, height: 1.45)),
+                  const SizedBox(height: 26),
+                  ...identifying
+                      ? _identifyFields()
+                      : _passwordFields(creating),
+                  if (_issue case final issue?) ...[
+                    const SizedBox(height: 16),
+                    RegistrationIssueCard(
+                      issue: issue,
+                      number: identifying ? _number.text : null,
+                      onContact: () => _openLink(
+                          context,
+                          issue.whatsAppUri(
+                              phone: _phone.text, number: _number.text)),
                     ),
-                    if (_needsName) ...[
-                      const SizedBox(height: 14),
-                      TextField(
-                        controller: _name,
-                        textCapitalization: TextCapitalization.words,
-                        decoration: const InputDecoration(
-                          labelText: 'Seu nome',
-                          prefixIcon: Icon(Icons.person_outline),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      const Text(
-                          'Não encontramos esse número. Digite seu nome para criar o cadastro.',
-                          style: TextStyle(color: _muted, fontSize: 13)),
-                    ],
-                    if (_error != null) ...[
-                      const SizedBox(height: 12),
-                      Text(_error!, style: const TextStyle(color: _coral)),
-                    ],
-                    const SizedBox(height: 22),
-                    FilledButton(
-                      onPressed: _loading
-                          ? null
-                          : (_needsName ? _register : _lookupPhone),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: _coral,
-                        foregroundColor: Colors.white,
-                        minimumSize: const Size.fromHeight(56),
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(18)),
-                      ),
-                      child: _loading
-                          ? const SizedBox.square(
-                              dimension: 23,
-                              child: CircularProgressIndicator(
-                                  strokeWidth: 2, color: Colors.white))
-                          : Text(
-                              _needsName
-                                  ? 'Cadastrar e continuar'
-                                  : 'Continuar',
-                              style: TextStyle(
-                                  fontSize: 17, fontWeight: FontWeight.bold)),
-                    ),
-                    const SizedBox(height: 14),
-                    const Text(
-                        'Se já tiver cadastro, você entra com o telefone.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: _muted, fontSize: 13)),
-                    const SizedBox(height: 46),
-                    const Text('Compra e venda entre Policiais.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                            color: _teal,
-                            height: 1.35,
-                            fontSize: 22,
-                            fontWeight: FontWeight.w600)),
                   ],
-                ),
+                  if (_error != null) ...[
+                    const SizedBox(height: 12),
+                    Text(_error!, style: const TextStyle(color: _coral)),
+                  ],
+                  const SizedBox(height: 22),
+                  FilledButton(
+                    onPressed: _loading ? null : _submit,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: _coral,
+                      foregroundColor: Colors.white,
+                      minimumSize: const Size.fromHeight(56),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(18)),
+                    ),
+                    child: _loading
+                        ? const SizedBox.square(
+                            dimension: 23,
+                            child: CircularProgressIndicator(
+                                strokeWidth: 2, color: Colors.white))
+                        : Text(
+                            switch (_step) {
+                              _LoginStep.identify => 'Continuar',
+                              _LoginStep.createPassword =>
+                                'Criar senha e entrar',
+                              _LoginStep.password => 'Entrar',
+                            },
+                            style: const TextStyle(
+                                fontSize: 17, fontWeight: FontWeight.bold)),
+                  ),
+                  const SizedBox(height: 14),
+                  if (identifying)
+                    const Text(
+                        'Se já tiver cadastro, entre com os mesmos dados.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: _muted, fontSize: 13))
+                  else
+                    Wrap(alignment: WrapAlignment.spaceBetween, children: [
+                      TextButton(
+                          onPressed: _loading ? null : _back,
+                          child: const Text('Voltar')),
+                      if (!creating)
+                        TextButton(
+                            onPressed: _loading
+                                ? null
+                                : () => setState(() {
+                                      _error = null;
+                                      _issue = RegistrationIssue.forgotPassword;
+                                    }),
+                            child: const Text('Esqueci minha senha')),
+                    ]),
+                  const SizedBox(height: 46),
+                  const Text('Compra e venda entre Policiais.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                          color: _teal,
+                          height: 1.35,
+                          fontSize: 22,
+                          fontWeight: FontWeight.w600)),
+                ],
               ),
             ),
           ),
         ),
-      );
+      ),
+    );
+  }
 }
 
 class MainShell extends StatefulWidget {
@@ -490,14 +804,17 @@ class MainShell extends StatefulWidget {
       {required this.userId,
       required this.userName,
       required this.userPhone,
+      this.userUnit = '',
+      this.startOnProfile = false,
       super.key});
-  final String userId, userName, userPhone;
+  final String userId, userName, userPhone, userUnit;
+  final bool startOnProfile;
   @override
   State<MainShell> createState() => _MainShellState();
 }
 
 class _MainShellState extends State<MainShell> {
-  int _index = 0;
+  late int _index = widget.startOnProfile ? 1 : 0;
   String _query = '';
   // Trocar este número recria as telas, que buscam os dados de novo.
   int _reloads = 0;
@@ -511,7 +828,7 @@ class _MainShellState extends State<MainShell> {
   void initState() {
     super.initState();
     final seen = FirebaseDatabase.instance
-        .ref('users/${widget.userId}/notificationsSeenAt');
+        .ref('policiais/${widget.userId}/notificationsSeenAt');
     _notifications = NotificationCenter(
       userId: widget.userId,
       notifications: FirebaseDatabase.instance
@@ -569,7 +886,8 @@ class _MainShellState extends State<MainShell> {
   late final _profile = ProfileScreen(
       userId: widget.userId,
       userName: widget.userName,
-      userPhone: widget.userPhone);
+      userPhone: widget.userPhone,
+      userUnit: widget.userUnit);
 
   /// Ao vir do perfil, o catálogo recomeça do zero, com o carregamento inicial.
   void _showCatalog() {
@@ -754,7 +1072,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
   void initState() {
     super.initState();
     _favoritesSubscription = FirebaseDatabase.instance
-        .ref('users/${widget.userId}/favorites')
+        .ref('policiais/${widget.userId}/favorites')
         .onValue
         .listen((event) {
       final next = <String>{};
@@ -840,7 +1158,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
     });
     try {
       final favoriteRef = FirebaseDatabase.instance
-          .ref('users/${widget.userId}/favorites/${product.id}');
+          .ref('policiais/${widget.userId}/favorites/${product.id}');
       if (wasFavorite) {
         await favoriteRef.remove();
       } else {
@@ -1044,9 +1362,10 @@ class ProfileScreen extends StatelessWidget {
       {required this.userId,
       required this.userName,
       required this.userPhone,
+      this.userUnit = '',
       super.key});
   final String userId;
-  final String userName, userPhone;
+  final String userName, userPhone, userUnit;
   @override
   Widget build(BuildContext context) => SafeArea(
           child: StreamBuilder<DatabaseEvent>(
@@ -1075,12 +1394,8 @@ class ProfileScreen extends StatelessWidget {
                               fontSize: 29,
                               fontWeight: FontWeight.w800)),
                       IconButton(
-                          tooltip: 'Trocar de usuário',
-                          onPressed: () => Navigator.of(context)
-                              .pushAndRemoveUntil(
-                                  MaterialPageRoute(
-                                      builder: (_) => const LoginScreen()),
-                                  (_) => false),
+                          tooltip: 'Sair da conta',
+                          onPressed: () => _logout(context),
                           icon: const Icon(Icons.logout, color: _coral))
                     ]),
                 const SizedBox(height: 18),
@@ -1097,10 +1412,28 @@ class ProfileScreen extends StatelessWidget {
                                 fontSize: 23,
                                 fontWeight: FontWeight.w800)),
                         const SizedBox(height: 5),
-                        Text(userPhone, style: const TextStyle(color: _muted)),
-                        const SizedBox(height: 4),
-                        const Text('Membro da comunidade Desapega',
-                            style: TextStyle(color: _muted))
+                        Text(formatPhone(userPhone),
+                            style: const TextStyle(color: _muted)),
+                        if (userUnit.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(userUnit, style: const TextStyle(color: _muted)),
+                        ],
+                        const SizedBox(height: 6),
+                        TextButton.icon(
+                          onPressed: () => _editProfile(
+                              context,
+                              PoliceUser(
+                                  number: userId,
+                                  name: userName,
+                                  phone: onlyDigits(userPhone),
+                                  unit: userUnit)),
+                          style: TextButton.styleFrom(
+                              foregroundColor: _coral,
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 8)),
+                          icon: const Icon(Icons.edit_outlined, size: 18),
+                          label: const Text('Editar dados'),
+                        )
                       ]))
                 ]),
                 const SizedBox(height: 22),
@@ -1138,8 +1471,7 @@ class ProfileScreen extends StatelessWidget {
                             Text('comunidade', style: TextStyle(color: _muted))
                           ])
                         ])),
-                if (userPhone.replaceAll(RegExp(r'\D'), '') ==
-                    '31982654515') ...[
+                if (onlyDigits(userPhone) == adminPhone) ...[
                   const SizedBox(height: 16),
                   FilledButton.tonalIcon(
                     onPressed: () =>
@@ -1297,7 +1629,7 @@ class FavoritesScreen extends StatelessWidget {
 
   Future<void> _removeFavorite(Product product) async {
     await FirebaseDatabase.instance
-        .ref('users/$userId/favorites/${product.id}')
+        .ref('policiais/$userId/favorites/${product.id}')
         .remove();
     await FirebaseDatabase.instance
         .ref('products/${product.id}/favoriteClicks')
@@ -1317,8 +1649,9 @@ class FavoritesScreen extends StatelessWidget {
         appBar: AppBar(
             title: const Text('Meus favoritos'), backgroundColor: _paper),
         body: StreamBuilder<DatabaseEvent>(
-          stream:
-              FirebaseDatabase.instance.ref('users/$userId/favorites').onValue,
+          stream: FirebaseDatabase.instance
+              .ref('policiais/$userId/favorites')
+              .onValue,
           builder: (context, favoriteSnapshot) {
             final favoriteIds = favoriteSnapshot.hasData
                 ? favoriteSnapshot.data!.snapshot.children
@@ -1413,7 +1746,7 @@ class ProfileAvatar extends StatefulWidget {
 
 class _ProfileAvatarState extends State<ProfileAvatar> {
   late final _photo = FirebaseDatabase.instance
-      .ref('users/${widget.userId}/profileImageBase64')
+      .ref('policiais/${widget.userId}/profileImageBase64')
       .onValue;
   bool _saving = false;
 
@@ -1428,7 +1761,7 @@ class _ProfileAvatarState extends State<ProfileAvatar> {
     try {
       final encoded = base64Encode(await selected.readAsBytes());
       await FirebaseDatabase.instance
-          .ref('users/${widget.userId}/profileImageBase64')
+          .ref('policiais/${widget.userId}/profileImageBase64')
           .set(encoded);
     } catch (_) {
       if (mounted) {
@@ -1538,7 +1871,7 @@ class AdminScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (userPhone.replaceAll(RegExp(r'\D'), '') != '31982654515') {
+    if (onlyDigits(userPhone) != adminPhone) {
       return const Scaffold(
           body: Center(child: Text('Acesso não autorizado.')));
     }
@@ -1548,7 +1881,7 @@ class AdminScreen extends StatelessWidget {
       body: StreamBuilder<DatabaseEvent>(
         stream: FirebaseDatabase.instance.ref('products').onValue,
         builder: (context, productEvent) => StreamBuilder<DatabaseEvent>(
-          stream: FirebaseDatabase.instance.ref('users').onValue,
+          stream: FirebaseDatabase.instance.ref('telefones').onValue,
           builder: (context, userEvent) {
             final productsLoading = _isLoading(productEvent);
             final usersLoading = _isLoading(userEvent);
@@ -1562,10 +1895,11 @@ class AdminScreen extends StatelessWidget {
                     final data = Map<String, dynamic>.from(child.value as Map);
                     return (
                       name: '${data['name'] ?? 'Sem nome'}',
-                      phone: '${data['phone'] ?? child.key ?? ''}'
+                      phone: formatPhone(child.key ?? ''),
+                      number: '${data['number'] ?? ''}'
                     );
                   }).toList()
-                : <({String name, String phone})>[];
+                : <({String name, String phone, String number})>[];
             return ListView(
               padding: const EdgeInsets.all(18),
               children: [
@@ -1619,7 +1953,7 @@ class AdminScreen extends StatelessWidget {
                           backgroundColor: Color(0xFFEAE3CE),
                           child: Icon(Icons.person_outline, color: _teal)),
                       title: Text(user.name),
-                      subtitle: Text(user.phone),
+                      subtitle: Text('Nº ${user.number} • ${user.phone}'),
                     )),
                 const SizedBox(height: 18),
                 const Text('Anúncios publicados',
@@ -2273,7 +2607,7 @@ class ProductDetailSheet extends StatelessWidget {
     if (rawPhone.isEmpty && product.ownerId.isNotEmpty) {
       try {
         final phoneSnapshot = await FirebaseDatabase.instance
-            .ref('users/${product.ownerId}/phone')
+            .ref('policiais/${product.ownerId}/phone')
             .get();
         rawPhone = phoneSnapshot.value?.toString() ?? '';
       } catch (_) {}
@@ -2729,18 +3063,18 @@ class _AddProductSheetState extends State<AddProductSheet> {
     setState(() => _saving = true);
     try {
       var ownerName = widget.userName;
+      var ownerId = widget.userId;
       if (widget.adminMode) {
-        // A publicação também deve funcionar antes de o destinatário criar a conta.
-        try {
-          final userSnapshot =
-              await FirebaseDatabase.instance.ref('users/$targetPhone').get();
-          if (userSnapshot.value is Map) {
-            ownerName = '${(userSnapshot.value as Map)['name'] ?? 'Usuário'}';
-          } else {
-            ownerName = 'Usuário';
-          }
-        } catch (_) {
-          ownerName = 'Usuário';
+        // Sem cadastro, o anúncio fica no telefone até a pessoa entrar.
+        ownerId = targetPhone;
+        ownerName = 'Usuário';
+        final registered = (await FirebaseDatabase.instance
+                .ref('telefones/$targetPhone')
+                .get())
+            .value;
+        if (registered is Map) {
+          ownerId = '${registered['number'] ?? targetPhone}';
+          ownerName = '${registered['name'] ?? ownerName}';
         }
       }
       final productData = {
@@ -2752,7 +3086,7 @@ class _AddProductSheetState extends State<AddProductSheet> {
         'isFree': _isFree,
         // Cidades antigas, fora da lista de MG, são mantidas como estavam.
         'city': municipiosMg.contains(_city) ? '$_city, MG' : (_city ?? ''),
-        'ownerId': widget.adminMode ? targetPhone : widget.userId,
+        'ownerId': ownerId,
         'ownerName': ownerName,
         'ownerPhone': targetPhone,
         // Se as fotos atuais não carregaram, mantém as que estão no banco.
@@ -2791,7 +3125,7 @@ class _AddProductSheetState extends State<AddProductSheet> {
         });
         await _notifyNewProduct(
             productId: id,
-            ownerId: '${productData['ownerId']}',
+            ownerId: ownerId,
             ownerName: ownerName,
             title: '${productData['title']}',
             isFree: _isFree);
