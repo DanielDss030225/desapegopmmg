@@ -285,16 +285,8 @@ Future<void> _editProfile(BuildContext context, PoliceUser user) async {
         registry: _databaseRegistry,
         timestamp: ServerValue.timestamp),
   );
-  if (updated == null) return;
-  await Session.save(number: updated.number, phone: updated.phone);
-  // O nome e o telefone também aparecem nos anúncios da pessoa.
-  unawaited(_syncProducts(updated));
-  if (!context.mounted) return;
-  _showBaseMessage(context, 'Dados atualizados.');
-  Navigator.of(context).pushAndRemoveUntil(
-      MaterialPageRoute(
-          builder: (_) => _shellFor(updated, startOnProfile: true)),
-      (_) => false);
+  if (updated == null || !context.mounted) return;
+  _showBaseMessage(context, 'Senha alterada com sucesso!');
 }
 
 /// Liga ao número de polícia os anúncios que ainda estão no telefone (de
@@ -1804,6 +1796,8 @@ class ProfileScreen extends StatefulWidget {
 
 class _ProfileScreenState extends State<ProfileScreen> {
   final _avatarKey = GlobalKey<ProfileAvatarState>();
+  late final _name = TextEditingController(text: widget.userName);
+  late final _unit = TextEditingController(text: widget.userUnit);
   final _email = TextEditingController();
   final _cpf = TextEditingController();
   final _cep = TextEditingController();
@@ -1812,11 +1806,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
   final _neighborhood = TextEditingController();
   final _cityState = TextEditingController();
 
+  late String _savedName = widget.userName;
+  late String _savedUnit = widget.userUnit;
   bool _loadingDetails = true;
   bool _savingDetails = false;
   String? _detailsError;
 
   bool get _isComplete =>
+      _name.text.trim().isNotEmpty &&
       _email.text.trim().isNotEmpty &&
       _cep.text.trim().isNotEmpty &&
       _street.text.trim().isNotEmpty &&
@@ -1832,6 +1829,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
   @override
   void dispose() {
     for (final controller in [
+      _name,
+      _unit,
       _email,
       _cpf,
       _cep,
@@ -1855,6 +1854,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
       final value = snapshot.value;
       if (value is Map) {
         String text(String key) => '${value[key] ?? ''}'.trim();
+        final displayName = text('displayName');
+        if (displayName.isNotEmpty) {
+          _name.text = displayName;
+          _savedName = displayName;
+        }
+        if (value.containsKey('unit')) {
+          final unit = text('unit');
+          _unit.text = unit;
+          _savedUnit = unit;
+        }
         _email.text = text('email');
         _cpf.text = text('cpf');
         _cep.text = text('cep');
@@ -1872,6 +1881,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   Future<void> _saveDetails() async {
     if (_savingDetails) return;
+    final name = _name.text.trim();
+    final unit = _unit.text.trim();
+    if (name.length < 3) {
+      setState(() => _detailsError = 'Informe seu nome.');
+      return;
+    }
     setState(() {
       _savingDetails = true;
       _detailsError = null;
@@ -1879,6 +1894,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final base = 'policiais/${widget.userId}';
     try {
       await FirebaseDatabase.instance.ref().update({
+        '$base/displayName': name,
+        '$base/unit': unit,
         '$base/email': _email.text.trim(),
         '$base/cpf': _cpf.text.trim(),
         '$base/cep': _cep.text.trim(),
@@ -1888,7 +1905,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
         '$base/cityState': _cityState.text.trim(),
       }).timeout(const Duration(seconds: 15));
       if (!mounted) return;
-      setState(() {});
+      final nameChanged = name != _savedName;
+      setState(() {
+        _savedName = name;
+        _savedUnit = unit;
+      });
+      if (nameChanged) {
+        unawaited(_syncProducts(PoliceUser(
+          number: widget.userId,
+          name: name,
+          phone: onlyDigits(widget.userPhone),
+          unit: unit,
+        )));
+      }
       _showBaseMessage(context, 'Dados salvos com sucesso!');
     } on FirebaseException catch (error) {
       if (!mounted) return;
@@ -2006,9 +2035,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
         context,
         PoliceUser(
           number: widget.userId,
-          name: widget.userName,
+          name: _savedName,
           phone: onlyDigits(widget.userPhone),
-          unit: widget.userUnit,
+          unit: _savedUnit,
         ),
       ),
       style: FilledButton.styleFrom(
@@ -2017,8 +2046,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
         shape: const StadiumBorder(),
       ),
-      icon: const Icon(Icons.edit_outlined, size: 17),
-      label: const Text('Atualizar dados',
+      icon: const Icon(Icons.lock_outline, size: 17),
+      label: const Text('Alterar senha',
           style: TextStyle(fontWeight: FontWeight.w600)),
     );
 
@@ -2043,11 +2072,22 @@ class _ProfileScreenState extends State<ProfileScreen> {
             style: TextStyle(
                 color: _ink, fontSize: 16.5, fontWeight: FontWeight.w800)),
         const SizedBox(height: 10),
-        _infoRow('Nome completo', widget.userName),
         _infoRow('Nº de polícia', widget.userId),
         _infoRow('Telefone / WhatsApp', formatPhone(widget.userPhone)),
-        _infoRow('Unidade', widget.userUnit),
-        const SizedBox(height: 6),
+        const SizedBox(height: 4),
+        _editableRow(
+          'Nome completo',
+          _name,
+          hint: 'Seu nome',
+          textCapitalization: TextCapitalization.words,
+          formatters: [LengthLimitingTextInputFormatter(60)],
+        ),
+        _editableRow(
+          'Unidade',
+          _unit,
+          hint: 'Ex.: 1 CIA / 52 BPM',
+          formatters: [LengthLimitingTextInputFormatter(80)],
+        ),
         _editableRow(
           'E-mail',
           _email,
@@ -2125,7 +2165,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ProfileAvatar(
                   key: _avatarKey,
                   userId: widget.userId,
-                  userName: widget.userName,
+                  userName: _savedName,
                   radius: 36,
                   showCamera: false,
                 ),
@@ -2134,7 +2174,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(widget.userName,
+                      Text(_savedName,
                           style: const TextStyle(
                               color: _ink,
                               fontSize: 21,
@@ -2148,7 +2188,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       const SizedBox(height: 3),
                       Text(
                         'Nº de polícia: ${widget.userId}'
-                        '${widget.userUnit.isNotEmpty ? ' • ${widget.userUnit}' : ''}',
+                        '${_savedUnit.isNotEmpty ? ' • $_savedUnit' : ''}',
                         style: const TextStyle(color: _muted, fontSize: 13),
                       ),
                     ],
@@ -2168,7 +2208,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ProfileAvatar(
                       key: _avatarKey,
                       userId: widget.userId,
-                      userName: widget.userName,
+                      userName: _savedName,
                       radius: 34,
                       showCamera: false,
                     ),
@@ -2177,7 +2217,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(widget.userName,
+                          Text(_savedName,
                               style: const TextStyle(
                                   color: _ink,
                                   fontSize: 19,
