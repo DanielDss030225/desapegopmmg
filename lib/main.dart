@@ -1,0 +1,2601 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:ui' as ui;
+
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_database/firebase_database.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import 'app_header.dart';
+import 'bottom_nav.dart';
+import 'category_icon.dart';
+import 'city_field.dart';
+import 'lazy_masonry_grid.dart';
+import 'municipios_mg.dart';
+import 'product_feed.dart';
+import 'product_images.dart';
+import 'skeleton.dart';
+import 'whatsapp_text.dart';
+
+const _apiKey = 'AIzaSyDzYCE7MBMSHS6Ur0rGosXRXa5U9L2V4Sg';
+const _appId = '1:113957015395:web:ac445595f16ddcf82c8d56';
+const _projectId = 'desapego-pmmg';
+const _databaseUrl = String.fromEnvironment(
+  'FIREBASE_DATABASE_URL',
+  defaultValue: 'https://desapego-pmmg-default-rtdb.firebaseio.com',
+);
+
+// Paleta inspirada no brasão da PMMG: vermelho, dourado cáqui, preto e marfim.
+const _coral = Color(0xFFB51F2B);
+const _teal = Color(0xFF8B7840);
+const _ink = Color(0xFF151412);
+const _muted = Color(0xFF706B5D);
+const _paper = Color(0xFFF7F4E9);
+
+/// Verdadeiro só até a primeira resposta. Não usa ConnectionState.waiting
+/// porque ele volta a ocorrer a cada rebuild, mesmo já havendo dados.
+bool _isLoading(AsyncSnapshot<Object?> snapshot) =>
+    !snapshot.hasData && !snapshot.hasError;
+
+OverlayEntry? _activeNotice;
+Timer? _noticeTimer;
+
+void _dismissBaseMessage() {
+  _noticeTimer?.cancel();
+  final entry = _activeNotice;
+  _activeNotice = null;
+  entry?.remove();
+}
+
+void _showBaseMessage(BuildContext context, String message) {
+  final overlay = Overlay.of(context, rootOverlay: true);
+  _noticeTimer?.cancel();
+  _activeNotice?.remove();
+  final entry = OverlayEntry(
+    builder: (overlayContext) => Positioned(
+      left: 16,
+      right: 16,
+      bottom: MediaQuery.paddingOf(overlayContext).bottom + 18,
+      child: SafeArea(
+        top: false,
+        child: Material(
+          color: Colors.transparent,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+            decoration: BoxDecoration(
+              color: _ink,
+              borderRadius: BorderRadius.circular(16),
+              boxShadow: const [
+                BoxShadow(
+                    color: Colors.black26, blurRadius: 16, offset: Offset(0, 5))
+              ],
+            ),
+            child: Row(children: [
+              const Icon(Icons.info_outline, color: Colors.white),
+              const SizedBox(width: 10),
+              Expanded(
+                  child: Text(message,
+                      style: const TextStyle(color: Colors.white))),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                tooltip: 'Fechar mensagem',
+                onPressed: _dismissBaseMessage,
+                icon: const Icon(Icons.close, color: Colors.white, size: 18),
+              ),
+            ]),
+          ),
+        ),
+      ),
+    ),
+  );
+  _activeNotice = entry;
+  overlay.insert(entry);
+  _noticeTimer = Timer(const Duration(seconds: 4), () {
+    entry.remove();
+    if (identical(_activeNotice, entry)) _activeNotice = null;
+  });
+}
+
+class BrazilianPhoneInputFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(
+      TextEditingValue oldValue, TextEditingValue newValue) {
+    var digits = newValue.text.replaceAll(RegExp(r'\D'), '');
+    if (digits.startsWith('55') &&
+        (digits.length == 12 || digits.length == 13)) {
+      digits = digits.substring(2);
+    }
+    if (digits.length > 11) digits = digits.substring(0, 11);
+    String formatted;
+    if (digits.isEmpty) {
+      formatted = '';
+    } else if (digits.length <= 2) {
+      formatted = '($digits';
+    } else if (digits.length <= 6) {
+      formatted = '(${digits.substring(0, 2)}) ${digits.substring(2)}';
+    } else if (digits.length <= 10) {
+      formatted =
+          '(${digits.substring(0, 2)}) ${digits.substring(2, digits.length - 4)}-${digits.substring(digits.length - 4)}';
+    } else {
+      formatted =
+          '(${digits.substring(0, 2)}) ${digits.substring(2, 7)}-${digits.substring(7)}';
+    }
+    return TextEditingValue(
+        text: formatted,
+        selection: TextSelection.collapsed(offset: formatted.length));
+  }
+}
+
+class BrazilianRealInputFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(
+      TextEditingValue oldValue, TextEditingValue newValue) {
+    var digits = newValue.text.replaceAll(RegExp(r'\D'), '');
+    if (digits.isEmpty) return const TextEditingValue(text: '');
+    if (digits.length > 14) digits = digits.substring(0, 14);
+    final cents = int.tryParse(digits) ?? 0;
+    final whole = (cents ~/ 100).toString().replaceAllMapped(
+          RegExp(r'\B(?=(\d{3})+(?!\d))'),
+          (_) => '.',
+        );
+    final fraction = (cents % 100).toString().padLeft(2, '0');
+    final formatted = '$whole,$fraction';
+    return TextEditingValue(
+        text: formatted,
+        selection: TextSelection.collapsed(offset: formatted.length));
+  }
+}
+
+String _formatBrazilianReal(double value) {
+  final cents = (value * 100).round();
+  final whole = (cents ~/ 100).toString().replaceAllMapped(
+        RegExp(r'\B(?=(\d{3})+(?!\d))'),
+        (_) => '.',
+      );
+  return '$whole,${(cents % 100).toString().padLeft(2, '0')}';
+}
+
+double? _parseBrazilianReal(String value) => double.tryParse(
+      value.replaceAll('.', '').replaceAll(',', '.'),
+    );
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  try {
+    if (kIsWeb) {
+      await Firebase.initializeApp(
+        options: const FirebaseOptions(
+          apiKey: _apiKey,
+          appId: _appId,
+          messagingSenderId: '113957015395',
+          projectId: _projectId,
+          authDomain: 'desapego-pmmg.firebaseapp.com',
+          storageBucket: 'desapego-pmmg.firebasestorage.app',
+          databaseURL: _databaseUrl,
+        ),
+      );
+    } else {
+      // Native apps read their own app IDs and keys from Firebase config files.
+      await Firebase.initializeApp();
+    }
+    runApp(const DesapegoApp());
+  } catch (error) {
+    runApp(StartupError(message: error.toString()));
+  }
+}
+
+class DesapegoApp extends StatelessWidget {
+  const DesapegoApp({super.key});
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+        title: 'Desapego PMMG',
+        debugShowCheckedModeBanner: false,
+        theme: ThemeData(
+          useMaterial3: true,
+          scaffoldBackgroundColor: _paper,
+          colorScheme: ColorScheme.fromSeed(seedColor: _teal)
+              .copyWith(primary: _teal, secondary: _coral),
+          fontFamily: 'Arial',
+          inputDecorationTheme: InputDecorationTheme(
+            filled: true,
+            fillColor: Colors.white,
+            hintStyle: const TextStyle(color: _muted),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(18),
+              borderSide: BorderSide.none,
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(18),
+              borderSide: const BorderSide(color: Color(0xFFDDD5BC)),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(18),
+              borderSide: const BorderSide(color: _teal, width: 1.5),
+            ),
+          ),
+        ),
+        home: const LoginScreen(),
+      );
+}
+
+class StartupError extends StatelessWidget {
+  const StartupError({required this.message, super.key});
+  final String message;
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+        home: Scaffold(
+          backgroundColor: _paper,
+          body: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text('Não foi possível iniciar o Firebase.\n$message',
+                  textAlign: TextAlign.center),
+            ),
+          ),
+        ),
+      );
+}
+
+class LoginScreen extends StatefulWidget {
+  const LoginScreen({super.key});
+  @override
+  State<LoginScreen> createState() => _LoginScreenState();
+}
+
+class _LoginScreenState extends State<LoginScreen> {
+  final _name = TextEditingController();
+  final _phone = TextEditingController();
+  bool _loading = false;
+  bool _needsName = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _phone.dispose();
+    super.dispose();
+  }
+
+  String? _normalizedPhone() {
+    final phone = _phone.text.replaceAll(RegExp(r'\D'), '');
+    return phone.length >= 10 ? phone : null;
+  }
+
+  void _openProfile(String userId, Map<String, dynamic> profile) {
+    if (!mounted) return;
+    final name = (profile['name'] ?? '').toString();
+    final phone = (profile['phone'] ?? userId).toString();
+    unawaited(_syncProductsToUser(phone, name));
+    Navigator.of(context).pushReplacement(MaterialPageRoute(
+      builder: (_) => MainShell(
+        userId: userId,
+        userName: name,
+        userPhone: phone,
+      ),
+    ));
+  }
+
+  Future<void> _syncProductsToUser(String phone, String name) async {
+    try {
+      final snapshot = await FirebaseDatabase.instance
+          .ref('products')
+          .orderByChild('ownerId')
+          .equalTo(phone)
+          .get();
+      for (final child in snapshot.children) {
+        if (child.key == null) continue;
+        await FirebaseDatabase.instance.ref('products/${child.key}').update({
+          'ownerName': name,
+          'ownerPhone': phone,
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _lookupPhone() async {
+    final phone = _normalizedPhone();
+    if (phone == null) {
+      setState(() => _error = 'Informe um número de telefone válido.');
+      return;
+    }
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final snapshot =
+          await FirebaseDatabase.instance.ref('users/$phone').get();
+      if (snapshot.exists && snapshot.value is Map) {
+        _openProfile(phone, Map<String, dynamic>.from(snapshot.value as Map));
+      } else if (mounted) {
+        setState(() {
+          _needsName = true;
+          _error = null;
+        });
+      }
+    } on FirebaseException catch (error) {
+      final hint = error.code == 'permission-denied'
+          ? 'O Realtime Database negou acesso. Confira as regras de leitura e gravação.'
+          : 'Erro no Firebase (${error.code}): ${error.message ?? 'tente novamente.'}';
+      setState(() => _error = hint);
+    } catch (error) {
+      setState(() => _error = 'Falha ao entrar: $error');
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _register() async {
+    final phone = _normalizedPhone();
+    final name = _name.text.trim();
+    if (phone == null) {
+      setState(() => _error = 'Informe um número de telefone válido.');
+      return;
+    }
+    if (name.length < 2) {
+      setState(() => _error = 'Digite seu nome para criar o cadastro.');
+      return;
+    }
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final userRef = FirebaseDatabase.instance.ref('users/$phone');
+      // Verifica novamente para não substituir um cadastro feito em paralelo.
+      final existing = await userRef.get();
+      if (existing.exists && existing.value is Map) {
+        _openProfile(phone, Map<String, dynamic>.from(existing.value as Map));
+        return;
+      }
+      final profile = {
+        'name': name,
+        'phone': phone,
+        'createdAt': ServerValue.timestamp,
+      };
+      await userRef.set(profile);
+      _openProfile(phone, {'name': name, 'phone': phone});
+    } on FirebaseException catch (error) {
+      final hint = error.code == 'permission-denied'
+          ? 'O Realtime Database negou o cadastro. Confira as regras de gravação.'
+          : 'Erro no Firebase (${error.code}): ${error.message ?? 'tente novamente.'}';
+      setState(() => _error = hint);
+    } catch (error) {
+      setState(() => _error = 'Falha ao cadastrar: $error');
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        body: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 24),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 440),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const SizedBox(height: 28),
+                    const Brand(size: 48),
+                    const SizedBox(height: 8),
+                    const Text('Encontre algo que combina com você',
+                        style: TextStyle(color: _muted, fontSize: 17)),
+                    const SizedBox(height: 48),
+                    const Text('Que bom ter você aqui!',
+                        style: TextStyle(
+                            color: _ink,
+                            fontSize: 27,
+                            fontWeight: FontWeight.w800)),
+                    const SizedBox(height: 8),
+                    const Text('Informe seu telefone para começar.',
+                        style: TextStyle(color: _muted, height: 1.45)),
+                    const SizedBox(height: 26),
+                    TextField(
+                      controller: _phone,
+                      keyboardType: TextInputType.phone,
+                      inputFormatters: [BrazilianPhoneInputFormatter()],
+                      onChanged: (_) {
+                        if (_needsName || _error != null) {
+                          setState(() {
+                            _name.clear();
+                            _needsName = false;
+                            _error = null;
+                          });
+                        }
+                      },
+                      decoration: const InputDecoration(
+                          labelText: 'Número de telefone',
+                          hintText: '(11) 99999-9999',
+                          prefixIcon: Icon(Icons.phone_outlined)),
+                    ),
+                    if (_needsName) ...[
+                      const SizedBox(height: 14),
+                      TextField(
+                        controller: _name,
+                        textCapitalization: TextCapitalization.words,
+                        decoration: const InputDecoration(
+                          labelText: 'Seu nome',
+                          prefixIcon: Icon(Icons.person_outline),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      const Text(
+                          'Não encontramos esse número. Digite seu nome para criar o cadastro.',
+                          style: TextStyle(color: _muted, fontSize: 13)),
+                    ],
+                    if (_error != null) ...[
+                      const SizedBox(height: 12),
+                      Text(_error!, style: const TextStyle(color: _coral)),
+                    ],
+                    const SizedBox(height: 22),
+                    FilledButton(
+                      onPressed: _loading
+                          ? null
+                          : (_needsName ? _register : _lookupPhone),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: _coral,
+                        foregroundColor: Colors.white,
+                        minimumSize: const Size.fromHeight(56),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(18)),
+                      ),
+                      child: _loading
+                          ? const SizedBox.square(
+                              dimension: 23,
+                              child: CircularProgressIndicator(
+                                  strokeWidth: 2, color: Colors.white))
+                          : Text(
+                              _needsName
+                                  ? 'Cadastrar e continuar'
+                                  : 'Continuar',
+                              style: TextStyle(
+                                  fontSize: 17, fontWeight: FontWeight.bold)),
+                    ),
+                    const SizedBox(height: 14),
+                    const Text(
+                        'Se já tiver cadastro, você entra com o telefone.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: _muted, fontSize: 13)),
+                    const SizedBox(height: 46),
+                    const Text('Compra e venda entre Policiais.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                            color: _teal,
+                            height: 1.35,
+                            fontSize: 22,
+                            fontWeight: FontWeight.w600)),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+}
+
+class MainShell extends StatefulWidget {
+  const MainShell(
+      {required this.userId,
+      required this.userName,
+      required this.userPhone,
+      super.key});
+  final String userId, userName, userPhone;
+  @override
+  State<MainShell> createState() => _MainShellState();
+}
+
+class _MainShellState extends State<MainShell> {
+  int _index = 0;
+  String _query = '';
+  // Trocar este número recria as telas, que buscam os dados de novo.
+  int _reloads = 0;
+  // O mesmo, mas só para o catálogo.
+  int _catalogVisits = 0;
+  final _header = GlobalKey<AppHeaderState>();
+
+  /// Ao vir do perfil, o catálogo recomeça do zero, com o carregamento inicial.
+  void _showCatalog() {
+    if (_index == 0) return;
+    setState(() {
+      _index = 0;
+      _catalogVisits++;
+    });
+  }
+
+  void _showProfile() {
+    _header.currentState?.close();
+    setState(() => _index = 1);
+  }
+
+  void _reloadHome() => setState(() {
+        _index = 0;
+        _query = '';
+        _reloads++;
+      });
+
+  void _announce() async {
+    final made = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: _paper,
+      builder: (_) => AddProductSheet(
+          userId: widget.userId,
+          userName: widget.userName,
+          userPhone: widget.userPhone),
+    );
+    if (made == true && mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        // O arco da barra inferior passa por cima do conteúdo.
+        extendBody: true,
+        body: Column(children: [
+          AppHeader(
+            key: _header,
+            logo: const Brand(size: 27),
+            onLogoTap: _reloadHome,
+            // A pesquisa é do catálogo, mesmo quando aberta no perfil.
+            onSearchOpened: _showCatalog,
+            onSearch: (query) => setState(() => _query = query),
+          ),
+          Expanded(
+            // O cabeçalho já reserva o espaço da barra de status.
+            child: MediaQuery.removePadding(
+              context: context,
+              removeTop: true,
+              removeBottom: true,
+              child: Padding(
+                padding: EdgeInsets.only(
+                    bottom: AppBottomNav.barHeight +
+                        MediaQuery.paddingOf(context).bottom),
+                child: IndexedStack(
+                  key: ValueKey(_reloads),
+                  index: _index,
+                  children: [
+                    CatalogScreen(
+                      key: ValueKey(_catalogVisits),
+                      userId: widget.userId,
+                      userName: widget.userName,
+                      query: _query,
+                    ),
+                    ProfileScreen(
+                        userId: widget.userId,
+                        userName: widget.userName,
+                        userPhone: widget.userPhone),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ]),
+        bottomNavigationBar: AppBottomNav(
+          catalogSelected: _index == 0,
+          onCatalog: _showCatalog,
+          onAnnounce: _announce,
+          onProfile: _showProfile,
+        ),
+      );
+}
+
+class Brand extends StatelessWidget {
+  const Brand({this.size = 38, super.key});
+  final double size;
+  @override
+  Widget build(BuildContext context) => RichText(
+        text: TextSpan(
+            style: TextStyle(fontSize: size, fontWeight: FontWeight.w900),
+            children: const [
+              TextSpan(text: 'Desapego', style: TextStyle(color: _coral)),
+              TextSpan(text: ' PMMG', style: TextStyle(color: _teal)),
+            ]),
+      );
+}
+
+class CatalogScreen extends StatefulWidget {
+  const CatalogScreen(
+      {required this.userId,
+      required this.userName,
+      this.query = '',
+      super.key});
+  final String userId, userName, query;
+  @override
+  State<CatalogScreen> createState() => _CatalogScreenState();
+}
+
+class _CatalogScreenState extends State<CatalogScreen> {
+  final _scroll = ScrollController();
+  final _feed = _createProductFeed();
+  String _category = 'Todos';
+  final Set<String> _favorites = {};
+  StreamSubscription<DatabaseEvent>? _favoritesSubscription;
+  StreamSubscription<DatabaseEvent>? _categoriesSubscription;
+  List<String> _categories = const ['Todos'];
+  bool _categoriesLoading = true;
+  Map<String, String> _categoryIconByName = const {};
+
+  @override
+  void initState() {
+    super.initState();
+    _feed.loadMore();
+    _favoritesSubscription = FirebaseDatabase.instance
+        .ref('users/${widget.userId}/favorites')
+        .onValue
+        .listen((event) {
+      final next = <String>{};
+      for (final child in event.snapshot.children) {
+        if (child.value == true) next.add(child.key ?? '');
+      }
+      if (mounted)
+        setState(() {
+          _favorites
+            ..clear()
+            ..addAll(next);
+        });
+    });
+    _categoriesSubscription =
+        FirebaseDatabase.instance.ref('categories').onValue.listen((event) {
+      final categoryRecords = event.snapshot.children
+          .map((child) {
+            final value = child.value;
+            if (value is! Map) return null;
+            final data = Map<String, dynamic>.from(value);
+            final name = '${data['name'] ?? ''}'.trim();
+            if (name.isEmpty) return null;
+            return (name: name, iconKey: '${data['iconKey'] ?? 'category'}');
+          })
+          .whereType<({String name, String iconKey})>()
+          .toList()
+        ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+      if (mounted) {
+        setState(() {
+          _categoriesLoading = false;
+          _categories = [
+            'Todos',
+            ...categoryRecords.map((category) => category.name).toSet()
+          ];
+          _categoryIconByName = {
+            for (final category in categoryRecords)
+              category.name: category.iconKey
+          };
+          if (!_categories.contains(_category)) _category = 'Todos';
+        });
+      }
+    }, onError: (Object _) {
+      if (mounted) setState(() => _categoriesLoading = false);
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant CatalogScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Mostra os resultados desde o começo a cada nova pesquisa.
+    if (oldWidget.query != widget.query && _scroll.hasClients) {
+      _scroll.jumpTo(0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    _feed.dispose();
+    _favoritesSubscription?.cancel();
+    _categoriesSubscription?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _toggleFavorite(Product product) async {
+    final wasFavorite = _favorites.contains(product.id);
+    setState(() {
+      if (wasFavorite) {
+        _favorites.remove(product.id);
+      } else {
+        _favorites.add(product.id);
+      }
+    });
+    try {
+      final favoriteRef = FirebaseDatabase.instance
+          .ref('users/${widget.userId}/favorites/${product.id}');
+      if (wasFavorite) {
+        await favoriteRef.remove();
+      } else {
+        await favoriteRef.set(true);
+      }
+      await FirebaseDatabase.instance
+          .ref('products/${product.id}/favoriteClicks')
+          .runTransaction((current) {
+        final count = (current as num?)?.toInt() ?? product.favoriteClicks;
+        return Transaction.success(count + 1);
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          if (wasFavorite) {
+            _favorites.add(product.id);
+          } else {
+            _favorites.remove(product.id);
+          }
+        });
+        _showBaseMessage(context, 'Não foi possível atualizar os favoritos.');
+      }
+    }
+  }
+
+  Future<void> _showProduct(BuildContext context, Product product) {
+    return _showProductSheet(context, product);
+  }
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+        child: ListenableBuilder(
+          listenable: _feed,
+          builder: (context, _) {
+            final loading = _feed.firstLoad;
+            final failed = _feed.error != null;
+            final hasMore = _feed.hasMore && !failed;
+            final filtered = _feed.values.where((p) {
+              final matchCategory =
+                  _category == 'Todos' || p.category == _category;
+              final matchQuery = '${p.title} ${p.city}'
+                  .toLowerCase()
+                  .contains(widget.query.trim().toLowerCase());
+              return matchCategory && matchQuery;
+            }).toList();
+            return CustomScrollView(controller: _scroll, slivers: [
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(20, 14, 20, 10),
+                sliver: SliverToBoxAdapter(
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                      SizedBox(
+                          height: 94,
+                          child: ListView.separated(
+                              scrollDirection: Axis.horizontal,
+                              itemCount:
+                                  _categoriesLoading ? 6 : _categories.length,
+                              separatorBuilder: (_, __) =>
+                                  const SizedBox(width: 10),
+                              itemBuilder: (_, i) {
+                                if (_categoriesLoading) {
+                                  return const SizedBox(
+                                      width: 70,
+                                      child: Column(children: [
+                                        SkeletonBox.circle(56),
+                                        SizedBox(height: 8),
+                                        SkeletonBox(width: 48, height: 10),
+                                      ]));
+                                }
+                                final value = _categories[i];
+                                final selected = value == _category;
+                                final iconKey =
+                                    _categoryIconByName[value] ?? 'category';
+                                final iconColor =
+                                    selected ? Colors.white : _teal;
+                                return InkWell(
+                                  onTap: () =>
+                                      setState(() => _category = value),
+                                  borderRadius: BorderRadius.circular(16),
+                                  child: SizedBox(
+                                      width: 70,
+                                      child: Column(children: [
+                                        AnimatedContainer(
+                                            duration: const Duration(
+                                                milliseconds: 160),
+                                            width: 56,
+                                            height: 56,
+                                            decoration: BoxDecoration(
+                                                color: selected
+                                                    ? _teal
+                                                    : Colors.white,
+                                                shape: BoxShape.circle,
+                                                border: Border.all(
+                                                    color: selected
+                                                        ? _teal
+                                                        : const Color(
+                                                            0xFFDDD5BC))),
+                                            alignment: Alignment.center,
+                                            child: value == 'Todos'
+                                                ? Icon(Icons.apps_outlined,
+                                                    color: iconColor, size: 25)
+                                                : CategoryIcon(
+                                                    iconKey: iconKey,
+                                                    name: value,
+                                                    color: iconColor,
+                                                    size: 25)),
+                                        const SizedBox(height: 5),
+                                        Text(value,
+                                            maxLines: 2,
+                                            textAlign: TextAlign.center,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                                color:
+                                                    selected ? _teal : _muted,
+                                                fontSize: 11,
+                                                fontWeight: selected
+                                                    ? FontWeight.w700
+                                                    : FontWeight.w500)),
+                                      ])),
+                                );
+                              })),
+                      const SizedBox(height: 20),
+                      Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                                _category == 'Todos'
+                                    ? 'Anúncios recentes'
+                                    : _category,
+                                style: const TextStyle(
+                                    fontSize: 22,
+                                    fontWeight: FontWeight.w800,
+                                    color: _ink)),
+                            if (loading)
+                              const SkeletonBox(width: 56)
+                            else
+                              // O "+" indica que ainda há anúncios a carregar.
+                              Text(
+                                  '${filtered.length}${_feed.hasMore ? '+' : ''} itens',
+                                  style: const TextStyle(color: _muted))
+                          ]),
+                      const SizedBox(height: 12),
+                    ])),
+              ),
+              if (loading)
+                const SliverToBoxAdapter(
+                    child: Padding(
+                        padding: EdgeInsets.fromLTRB(16, 0, 16, 22),
+                        child: ProductGridSkeleton())),
+              if (!_feed.hasMore && filtered.isEmpty)
+                SliverToBoxAdapter(
+                    child: Padding(
+                        padding: const EdgeInsets.all(28),
+                        child: Text(
+                            widget.query.trim().isEmpty && _category == 'Todos'
+                                ? 'Ainda não há anúncios publicados. Seja o primeiro a anunciar!'
+                                : 'Nenhum anúncio encontrado.',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(color: _muted)))),
+              if (!loading && (filtered.isNotEmpty || hasMore))
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 22),
+                    child: LazyMasonryGrid(
+                      itemCount: filtered.length,
+                      hasMore: hasMore,
+                      onLoadMore: _feed.loadMore,
+                      resetKey: (_category, widget.query),
+                      itemBuilder: (i) {
+                        final p = filtered[i];
+                        return ProductCard(
+                          key: ValueKey(p.id),
+                          product: p,
+                          favorite: _favorites.contains(p.id),
+                          onTap: () => _showProduct(context, p),
+                          onFavorite: () => _toggleFavorite(p),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+              if (failed)
+                SliverToBoxAdapter(
+                    child: Padding(
+                        padding: const EdgeInsets.all(20),
+                        child: Column(children: [
+                          const Text('Não foi possível carregar os anúncios.'),
+                          TextButton(
+                              onPressed: () => _feed.loadMore(retry: true),
+                              child: const Text('Tentar novamente')),
+                        ]))),
+            ]);
+          },
+        ),
+      );
+}
+
+class ProfileScreen extends StatelessWidget {
+  const ProfileScreen(
+      {required this.userId,
+      required this.userName,
+      required this.userPhone,
+      super.key});
+  final String userId;
+  final String userName, userPhone;
+  @override
+  Widget build(BuildContext context) => SafeArea(
+          child: StreamBuilder<DatabaseEvent>(
+        stream: FirebaseDatabase.instance
+            .ref('products')
+            .orderByChild('ownerId')
+            .equalTo(userId)
+            .onValue,
+        builder: (context, snapshot) {
+          final loading = _isLoading(snapshot);
+          final mine = snapshot.hasData
+              ? (_productsFrom(snapshot.data!.snapshot)
+                ..sort((a, b) => b.createdAt.compareTo(a.createdAt)))
+              : <Product>[];
+          return ListView(
+              padding: const EdgeInsets.fromLTRB(20, 18, 20, 30),
+              children: [
+                Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text('Meu perfil',
+                          style: TextStyle(
+                              color: _ink,
+                              fontSize: 29,
+                              fontWeight: FontWeight.w800)),
+                      IconButton(
+                          tooltip: 'Trocar de usuário',
+                          onPressed: () => Navigator.of(context)
+                              .pushAndRemoveUntil(
+                                  MaterialPageRoute(
+                                      builder: (_) => const LoginScreen()),
+                                  (_) => false),
+                          icon: const Icon(Icons.logout, color: _coral))
+                    ]),
+                const SizedBox(height: 18),
+                Row(children: [
+                  ProfileAvatar(userId: userId, userName: userName),
+                  const SizedBox(width: 16),
+                  Expanded(
+                      child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                        Text(userName,
+                            style: const TextStyle(
+                                color: _ink,
+                                fontSize: 23,
+                                fontWeight: FontWeight.w800)),
+                        const SizedBox(height: 5),
+                        Text(userPhone, style: const TextStyle(color: _muted)),
+                        const SizedBox(height: 4),
+                        const Text('Membro da comunidade Desapega',
+                            style: TextStyle(color: _muted))
+                      ]))
+                ]),
+                const SizedBox(height: 22),
+                Container(
+                    padding: const EdgeInsets.symmetric(vertical: 19),
+                    decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(22)),
+                    child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                        children: [
+                          Column(children: [
+                            if (loading)
+                              const Padding(
+                                  padding: EdgeInsets.symmetric(vertical: 6),
+                                  child: SkeletonBox(width: 32, height: 26))
+                            else
+                              Text('${mine.length}',
+                                  style: const TextStyle(
+                                      color: _ink,
+                                      fontSize: 28,
+                                      fontWeight: FontWeight.w800)),
+                            const Text('anúncios',
+                                style: TextStyle(color: _muted))
+                          ]),
+                          Container(
+                              width: 1, height: 45, color: Colors.black12),
+                          const Column(children: [
+                            Text('♥',
+                                style: TextStyle(color: _coral, fontSize: 25)),
+                            Text('comunidade', style: TextStyle(color: _muted))
+                          ])
+                        ])),
+                if (userPhone.replaceAll(RegExp(r'\D'), '') ==
+                    '31982654515') ...[
+                  const SizedBox(height: 16),
+                  FilledButton.tonalIcon(
+                    onPressed: () =>
+                        Navigator.of(context).push(MaterialPageRoute(
+                      builder: (_) => AdminScreen(userPhone: userPhone),
+                    )),
+                    icon: const Icon(Icons.admin_panel_settings_outlined),
+                    label: const Text('Área administrativa'),
+                    style: FilledButton.styleFrom(
+                        minimumSize: const Size.fromHeight(50)),
+                  ),
+                ],
+                const SizedBox(height: 14),
+                Card(
+                  color: Colors.white,
+                  child: ListTile(
+                    leading: const CircleAvatar(
+                        backgroundColor: Color(0xFFEAE3CE),
+                        child: Icon(Icons.favorite_outline, color: _coral)),
+                    title: const Text('Meus favoritos',
+                        style: TextStyle(fontWeight: FontWeight.w700)),
+                    subtitle: const Text('Anúncios que você salvou'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                        builder: (_) => FavoritesScreen(userId: userId))),
+                  ),
+                ),
+                const SizedBox(height: 25),
+                Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text('Meus anúncios',
+                          style: TextStyle(
+                              color: _ink,
+                              fontSize: 22,
+                              fontWeight: FontWeight.w800)),
+                      if (loading)
+                        const SkeletonBox(width: 20)
+                      else
+                        Text('${mine.length}',
+                            style: const TextStyle(
+                                color: _teal, fontWeight: FontWeight.bold))
+                    ]),
+                const SizedBox(height: 12),
+                if (snapshot.hasError)
+                  const Text('Não foi possível carregar seus anúncios.'),
+                if (loading) const ProductGridSkeleton(),
+                if (!loading && mine.isEmpty)
+                  Container(
+                      padding: const EdgeInsets.all(24),
+                      decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(20)),
+                      child: const Column(children: [
+                        Icon(Icons.inventory_2_outlined,
+                            size: 38, color: _teal),
+                        SizedBox(height: 8),
+                        Text('Você ainda não tem anúncios.',
+                            style: TextStyle(color: _muted))
+                      ])),
+                if (mine.isNotEmpty)
+                  LazyMasonryGrid(
+                    itemCount: mine.length,
+                    itemBuilder: (i) {
+                      final p = mine[i];
+                      return ProductCard(
+                        key: ValueKey(p.id),
+                        product: p,
+                        onTap: () => _showProductSheet(context, p),
+                        onEdit: () => showModalBottomSheet<bool>(
+                          context: context,
+                          isScrollControlled: true,
+                          backgroundColor: _paper,
+                          builder: (_) => AddProductSheet(
+                            userId: userId,
+                            userName: userName,
+                            userPhone: userPhone,
+                            editingProduct: p,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+              ]);
+        },
+      ));
+}
+
+class FavoritesScreen extends StatelessWidget {
+  const FavoritesScreen({required this.userId, super.key});
+  final String userId;
+
+  Future<void> _removeFavorite(Product product) async {
+    await FirebaseDatabase.instance
+        .ref('users/$userId/favorites/${product.id}')
+        .remove();
+    await FirebaseDatabase.instance
+        .ref('products/${product.id}/favoriteClicks')
+        .runTransaction((current) {
+      final currentCount = (current as num?)?.toInt() ?? product.favoriteClicks;
+      return Transaction.success(currentCount + 1);
+    });
+  }
+
+  Future<void> _openProduct(BuildContext context, Product product) async {
+    await _showProductSheet(context, product);
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        backgroundColor: _paper,
+        appBar: AppBar(
+            title: const Text('Meus favoritos'), backgroundColor: _paper),
+        body: StreamBuilder<DatabaseEvent>(
+          stream:
+              FirebaseDatabase.instance.ref('users/$userId/favorites').onValue,
+          builder: (context, favoriteSnapshot) {
+            final favoriteIds = favoriteSnapshot.hasData
+                ? favoriteSnapshot.data!.snapshot.children
+                    .where((child) => child.value == true)
+                    .map((child) => child.key)
+                    .whereType<String>()
+                    .toList()
+                    .reversed
+                    .toList()
+                : <String>[];
+            if (_isLoading(favoriteSnapshot)) {
+              return const SingleChildScrollView(
+                  padding: EdgeInsets.all(16), child: ProductGridSkeleton());
+            }
+            if (favoriteIds.isEmpty) {
+              return const Center(
+                  child: Text('Você ainda não salvou anúncios favoritos.',
+                      style: TextStyle(color: _muted)));
+            }
+            return SingleChildScrollView(
+              padding: const EdgeInsets.all(16),
+              child: LazyMasonryGrid(
+                itemCount: favoriteIds.length,
+                itemBuilder: (i) => _FavoriteCard(
+                  key: ValueKey(favoriteIds[i]),
+                  productId: favoriteIds[i],
+                  onOpen: (product) => _openProduct(context, product),
+                  onRemove: _removeFavorite,
+                ),
+              ),
+            );
+          },
+        ),
+      );
+}
+
+/// Busca somente o anúncio favoritado, e não o banco inteiro.
+class _FavoriteCard extends StatefulWidget {
+  const _FavoriteCard(
+      {required this.productId,
+      required this.onOpen,
+      required this.onRemove,
+      super.key});
+  final String productId;
+  final ValueChanged<Product> onOpen, onRemove;
+
+  @override
+  State<_FavoriteCard> createState() => _FavoriteCardState();
+}
+
+class _FavoriteCardState extends State<_FavoriteCard> {
+  late final _stream =
+      FirebaseDatabase.instance.ref('products/${widget.productId}').onValue;
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder<DatabaseEvent>(
+        stream: _stream,
+        builder: (context, snapshot) {
+          if (_isLoading(snapshot)) return const ProductCardSkeleton();
+          final data = snapshot.data?.snapshot;
+          // O anúncio pode ter sido excluído depois de favoritado.
+          if (data == null || data.value is! Map) return const SizedBox();
+          final product = _productFrom(data);
+          return ProductCard(
+            product: product,
+            favorite: true,
+            onTap: () => widget.onOpen(product),
+            onFavorite: () => widget.onRemove(product),
+          );
+        },
+      );
+}
+
+class ProfileAvatar extends StatefulWidget {
+  const ProfileAvatar(
+      {required this.userId,
+      required this.userName,
+      this.radius = 42,
+      this.showCamera = true,
+      this.onTap,
+      super.key});
+  final String userId, userName;
+  final double radius;
+  final bool showCamera;
+  final VoidCallback? onTap;
+  @override
+  State<ProfileAvatar> createState() => _ProfileAvatarState();
+}
+
+class _ProfileAvatarState extends State<ProfileAvatar> {
+  bool _saving = false;
+
+  Future<void> _choosePhoto() async {
+    final selected = await ImagePicker().pickImage(
+      source: ImageSource.gallery,
+      imageQuality: 70,
+      maxWidth: 700,
+    );
+    if (selected == null) return;
+    setState(() => _saving = true);
+    try {
+      final encoded = base64Encode(await selected.readAsBytes());
+      await FirebaseDatabase.instance
+          .ref('users/${widget.userId}/profileImageBase64')
+          .set(encoded);
+    } catch (_) {
+      if (mounted) {
+        _showBaseMessage(context, 'Não foi possível salvar a foto do perfil.');
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Stack(
+        clipBehavior: Clip.none,
+        children: [
+          GestureDetector(
+            onTap: widget.onTap,
+            child: CircleAvatar(
+              radius: widget.radius,
+              backgroundColor: const Color(0xFFEAE3CE),
+              child: ClipOval(
+                child: SizedBox.square(
+                  dimension: widget.radius * 2,
+                  child: StreamBuilder<DatabaseEvent>(
+                    stream: FirebaseDatabase.instance
+                        .ref('users/${widget.userId}/profileImageBase64')
+                        .onValue,
+                    builder: (context, snapshot) {
+                      if (_isLoading(snapshot)) {
+                        return const SkeletonBox.fill();
+                      }
+                      return Base64Image(
+                        data: snapshot.data?.snapshot.value?.toString() ?? '',
+                        fallback: _initial(),
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ),
+          ),
+          if (widget.showCamera)
+            Positioned(
+              right: -2,
+              bottom: -2,
+              child: IconButton.filled(
+                tooltip: 'Adicionar foto de perfil',
+                onPressed: _saving ? null : _choosePhoto,
+                style: IconButton.styleFrom(
+                  backgroundColor: _coral,
+                  foregroundColor: Colors.white,
+                  minimumSize: const Size(32, 32),
+                  maximumSize: const Size(32, 32),
+                  padding: EdgeInsets.zero,
+                ),
+                icon: _saving
+                    ? const SizedBox.square(
+                        dimension: 14,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: Colors.white),
+                      )
+                    : const Icon(Icons.camera_alt_outlined, size: 17),
+              ),
+            ),
+        ],
+      );
+
+  Widget _initial() => Center(
+        child: Text(
+          widget.userName.isEmpty ? '?' : widget.userName[0].toUpperCase(),
+          style: TextStyle(
+              color: _teal,
+              fontSize: widget.radius * .72,
+              fontWeight: FontWeight.bold),
+        ),
+      );
+}
+
+class AdminScreen extends StatelessWidget {
+  const AdminScreen({required this.userPhone, super.key});
+  final String userPhone;
+
+  Future<void> _deleteProduct(BuildContext context, Product product) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Remover anúncio?'),
+        content: Text('O anúncio “${product.title}” será removido.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancelar')),
+          FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Remover')),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    await FirebaseDatabase.instance.ref().update({
+      'products/${product.id}': null,
+      'productImages/${product.id}': null,
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (userPhone.replaceAll(RegExp(r'\D'), '') != '31982654515') {
+      return const Scaffold(
+          body: Center(child: Text('Acesso não autorizado.')));
+    }
+    return Scaffold(
+      appBar: AppBar(title: const Text('Área administrativa')),
+      backgroundColor: _paper,
+      body: StreamBuilder<DatabaseEvent>(
+        stream: FirebaseDatabase.instance.ref('products').onValue,
+        builder: (context, productEvent) => StreamBuilder<DatabaseEvent>(
+          stream: FirebaseDatabase.instance.ref('users').onValue,
+          builder: (context, userEvent) {
+            final productsLoading = _isLoading(productEvent);
+            final usersLoading = _isLoading(userEvent);
+            final products = productEvent.hasData
+                ? _productsFrom(productEvent.data!.snapshot)
+                : <Product>[];
+            final users = userEvent.hasData
+                ? userEvent.data!.snapshot.children
+                    .where((child) => child.value is Map)
+                    .map((child) {
+                    final data = Map<String, dynamic>.from(child.value as Map);
+                    return (
+                      name: '${data['name'] ?? 'Sem nome'}',
+                      phone: '${data['phone'] ?? child.key ?? ''}'
+                    );
+                  }).toList()
+                : <({String name, String phone})>[];
+            return ListView(
+              padding: const EdgeInsets.all(18),
+              children: [
+                Row(children: [
+                  Expanded(
+                      child: _AdminMetric(
+                          label: 'Usuários',
+                          value: usersLoading ? null : '${users.length}',
+                          icon: Icons.people_outline)),
+                  const SizedBox(width: 12),
+                  Expanded(
+                      child: _AdminMetric(
+                          label: 'Anúncios',
+                          value: productsLoading ? null : '${products.length}',
+                          icon: Icons.inventory_2_outlined)),
+                ]),
+                const SizedBox(height: 24),
+                const AdminCategoriesPanel(),
+                const SizedBox(height: 24),
+                FilledButton.icon(
+                  onPressed: () => showModalBottomSheet<bool>(
+                    context: context,
+                    isScrollControlled: true,
+                    backgroundColor: _paper,
+                    builder: (_) => const AddProductSheet(
+                      userId: '',
+                      userName: '',
+                      userPhone: '',
+                      adminMode: true,
+                    ),
+                  ),
+                  icon: const Icon(Icons.add_shopping_cart),
+                  label: const Text('Publicar para outro usuário'),
+                  style: FilledButton.styleFrom(
+                      minimumSize: const Size.fromHeight(50)),
+                ),
+                const SizedBox(height: 20),
+                const Text('Usuários cadastrados',
+                    style: TextStyle(
+                        color: _ink,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800)),
+                const SizedBox(height: 8),
+                if (usersLoading) const ListSkeleton(circle: true),
+                if (!usersLoading && users.isEmpty)
+                  const Text('Nenhum usuário cadastrado.',
+                      style: TextStyle(color: _muted)),
+                ...users.map((user) => ListTile(
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                      leading: const CircleAvatar(
+                          backgroundColor: Color(0xFFEAE3CE),
+                          child: Icon(Icons.person_outline, color: _teal)),
+                      title: Text(user.name),
+                      subtitle: Text(user.phone),
+                    )),
+                const SizedBox(height: 18),
+                const Text('Anúncios publicados',
+                    style: TextStyle(
+                        color: _ink,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800)),
+                const SizedBox(height: 8),
+                if (productsLoading) const ListSkeleton(),
+                if (!productsLoading && products.isEmpty)
+                  const Text('Nenhum anúncio publicado.',
+                      style: TextStyle(color: _muted)),
+                ...products.map((product) => Card(
+                      color: Colors.white,
+                      child: ListTile(
+                        leading: SizedBox(
+                            width: 48,
+                            height: 48,
+                            child: ProductImage(product: product)),
+                        title: Text(product.title,
+                            maxLines: 1, overflow: TextOverflow.ellipsis),
+                        subtitle: Text(
+                            '${product.ownerName} • ${_productPriceLabel(product)}'),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              tooltip: 'Editar anúncio',
+                              onPressed: () => showModalBottomSheet<bool>(
+                                context: context,
+                                isScrollControlled: true,
+                                backgroundColor: _paper,
+                                builder: (_) => AddProductSheet(
+                                  userId: product.ownerId,
+                                  userName: product.ownerName,
+                                  userPhone: product.ownerPhone,
+                                  editingProduct: product,
+                                ),
+                              ),
+                              icon:
+                                  const Icon(Icons.edit_outlined, color: _teal),
+                            ),
+                            IconButton(
+                              tooltip: 'Remover anúncio',
+                              onPressed: () => _deleteProduct(context, product),
+                              icon: const Icon(Icons.delete_outline,
+                                  color: _coral),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class AdminCategoriesPanel extends StatefulWidget {
+  const AdminCategoriesPanel({super.key});
+  @override
+  State<AdminCategoriesPanel> createState() => _AdminCategoriesPanelState();
+}
+
+class _AdminCategoriesPanelState extends State<AdminCategoriesPanel> {
+  final _name = TextEditingController();
+  String _iconKey = 'category';
+  bool _saving = false;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  Future<void> _addCategory() async {
+    final name = _name.text.trim();
+    if (name.length < 2) {
+      _showBaseMessage(context, 'Digite um nome de categoria.');
+      return;
+    }
+    setState(() => _saving = true);
+    try {
+      final categoriesRef = FirebaseDatabase.instance.ref('categories');
+      final current = await categoriesRef.get();
+      if (!mounted) return;
+      final duplicate = current.children.any((child) =>
+          child.child('name').value?.toString().trim().toLowerCase() ==
+          name.toLowerCase());
+      if (duplicate) {
+        _showBaseMessage(context, 'Essa categoria já existe.');
+        return;
+      }
+      await categoriesRef.push().set({
+        'name': name,
+        'iconKey': _iconKey,
+        'createdAt': ServerValue.timestamp
+      });
+      _name.clear();
+    } catch (_) {
+      if (mounted)
+        _showBaseMessage(context, 'Não foi possível salvar a categoria.');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _removeCategory(String id, String name) async {
+    final remove = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Remover categoria?'),
+        content: Text(
+            'A categoria "$name" será removida dos filtros e do formulário de anúncio.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancelar')),
+          FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Remover')),
+        ],
+      ),
+    );
+    if (remove == true)
+      await FirebaseDatabase.instance.ref('categories/$id').remove();
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('Categorias',
+              style: TextStyle(
+                  color: _ink, fontSize: 20, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 10),
+          TextField(
+              controller: _name,
+              textCapitalization: TextCapitalization.words,
+              decoration:
+                  const InputDecoration(labelText: 'Nome da categoria')),
+          const SizedBox(height: 10),
+          DropdownButtonFormField<String>(
+            value: _iconKey,
+            decoration: const InputDecoration(labelText: 'Ícone da categoria'),
+            items: categoryIconLabels.entries
+                .map((entry) => DropdownMenuItem(
+                      value: entry.key,
+                      child: Row(children: [
+                        SizedBox(
+                            width: 26,
+                            child: Center(
+                                child: CategoryIcon(
+                                    iconKey: entry.key, color: _teal))),
+                        const SizedBox(width: 10),
+                        Text(entry.value)
+                      ]),
+                    ))
+                .toList(),
+            onChanged: _saving
+                ? null
+                : (value) => setState(() => _iconKey = value ?? _iconKey),
+          ),
+          const SizedBox(height: 10),
+          FilledButton.icon(
+              onPressed: _saving ? null : _addCategory,
+              icon: const Icon(Icons.add),
+              label: Text(_saving ? 'Salvando...' : 'Adicionar categoria')),
+          const SizedBox(height: 8),
+          StreamBuilder<DatabaseEvent>(
+            stream: FirebaseDatabase.instance.ref('categories').onValue,
+            builder: (context, snapshot) {
+              if (_isLoading(snapshot)) return const ListSkeleton(circle: true);
+              final categories = snapshot.hasData
+                  ? snapshot.data!.snapshot.children
+                      .map((child) {
+                        final value = child.value;
+                        if (value is! Map) return null;
+                        final data = Map<String, dynamic>.from(value);
+                        return (
+                          id: child.key ?? '',
+                          name: '${data['name'] ?? ''}',
+                          iconKey: '${data['iconKey'] ?? 'category'}'
+                        );
+                      })
+                      .whereType<({String id, String name, String iconKey})>()
+                      .toList()
+                  : <({String id, String name, String iconKey})>[];
+              if (categories.isEmpty)
+                return const Padding(
+                    padding: EdgeInsets.all(8),
+                    child: Text('Nenhuma categoria cadastrada.',
+                        style: TextStyle(color: _muted)));
+              return Column(
+                  children: categories
+                      .map((category) => ListTile(
+                            contentPadding:
+                                const EdgeInsets.symmetric(horizontal: 4),
+                            leading: CircleAvatar(
+                                backgroundColor: const Color(0xFFEAE3CE),
+                                child: CategoryIcon(
+                                    iconKey: category.iconKey,
+                                    name: category.name,
+                                    color: _teal)),
+                            title: Text(category.name),
+                            trailing: IconButton(
+                                tooltip: 'Remover categoria',
+                                onPressed: () =>
+                                    _removeCategory(category.id, category.name),
+                                icon: const Icon(Icons.delete_outline,
+                                    color: _coral)),
+                          ))
+                      .toList());
+            },
+          ),
+        ],
+      );
+}
+
+class _AdminMetric extends StatelessWidget {
+  const _AdminMetric(
+      {required this.label, required this.value, required this.icon});
+  final String label;
+
+  /// Nulo enquanto o valor está carregando.
+  final String? value;
+  final IconData icon;
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+            color: Colors.white, borderRadius: BorderRadius.circular(18)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Icon(icon, color: _teal),
+          const SizedBox(height: 8),
+          if (value == null)
+            const Padding(
+                padding: EdgeInsets.symmetric(vertical: 5),
+                child: SkeletonBox(width: 44, height: 22))
+          else
+            Text(value!,
+                style: const TextStyle(
+                    color: _ink, fontSize: 24, fontWeight: FontWeight.w800)),
+          Text(label, style: const TextStyle(color: _muted)),
+        ]),
+      );
+}
+
+class Product {
+  const Product(
+      {required this.id,
+      required this.title,
+      required this.category,
+      required this.price,
+      required this.city,
+      required this.ownerId,
+      this.ownerName = '',
+      this.ownerPhone = '',
+      this.imageBase64 = '',
+      this.description = '',
+      this.imageAspectRatio = 1.25,
+      this.imageCount = 1,
+      this.imagesRevision = 0,
+      this.favoriteClicks = 0,
+      this.viewsCount = 0,
+      this.priceNegotiable = false,
+      this.isFree = false,
+      this.createdAt = 0});
+  final String id,
+      title,
+      category,
+      city,
+      ownerId,
+      ownerName,
+      ownerPhone,
+      imageBase64,
+      description;
+  final double imageAspectRatio;
+
+  /// Total de fotos, contando a capa. As demais ficam em `productImages/{id}`.
+  final int imageCount;
+
+  /// Muda a cada edição das fotos, para descartar as que estão em memória.
+  final int imagesRevision;
+  final int favoriteClicks, viewsCount;
+  final bool priceNegotiable, isFree;
+  final double price;
+  final int createdAt;
+}
+
+Future<void> _showProductSheet(BuildContext context, Product product) {
+  unawaited(_incrementProductView(product));
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    // O próprio ProductDetailSheet desenha o fundo e os cantos.
+    backgroundColor: Colors.transparent,
+    elevation: 0,
+    builder: (_) => ProductDetailSheet(product: product),
+  );
+}
+
+Future<void> _openLink(BuildContext context, Uri uri) async {
+  var opened = false;
+  try {
+    opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+  } catch (_) {}
+  if (!opened && context.mounted) {
+    _showBaseMessage(context, 'Não foi possível abrir o link.');
+  }
+}
+
+Future<void> _incrementProductView(Product product) async {
+  try {
+    await FirebaseDatabase.instance
+        .ref('products/${product.id}/viewsCount')
+        .runTransaction((current) {
+      final count = (current as num?)?.toInt() ?? product.viewsCount;
+      return Transaction.success(count + 1);
+    });
+  } catch (_) {}
+}
+
+List<Product> _productsFrom(DataSnapshot snap) =>
+    snap.children.map(_productFrom).toList();
+
+FeedEntry<Product> _feedEntryFrom(DataSnapshot child) {
+  final createdAt = child.child('createdAt').value;
+  return FeedEntry(
+      id: child.key ?? '',
+      createdAt: createdAt is num ? createdAt : null,
+      value: child.value is Map ? _productFrom(child) : null);
+}
+
+/// Anúncios do mais recente ao mais antigo, buscados aos poucos.
+ProductFeed<Product> _createProductFeed() => ProductFeed<Product>(
+      pageSource: (before, limit) {
+        Query query =
+            FirebaseDatabase.instance.ref('products').orderByChild('createdAt');
+        if (before != null) {
+          query = query.endBefore(before.createdAt, key: before.id);
+        }
+        return query.limitToLast(limit).onValue.map(
+            (event) => event.snapshot.children.map(_feedEntryFrom).toList());
+      },
+      itemSource: (id) => FirebaseDatabase.instance
+          .ref('products/$id')
+          .onValue
+          .map((event) =>
+              event.snapshot.exists ? _feedEntryFrom(event.snapshot) : null),
+    );
+
+Product _productFrom(DataSnapshot child) {
+  final m = Map<String, dynamic>.from(child.value as Map);
+  return Product(
+      id: child.key ?? '',
+      title: '${m['title'] ?? 'Anúncio'}',
+      category: '${m['category'] ?? 'Outros'}',
+      price: (m['price'] as num? ?? 0).toDouble(),
+      city: '${m['city'] ?? ''}',
+      ownerId: '${m['ownerId'] ?? ''}',
+      ownerName: '${m['ownerName'] ?? ''}',
+      ownerPhone: '${m['ownerPhone'] ?? ''}',
+      imageBase64: '${m['imageBase64'] ?? ''}',
+      description: '${m['description'] ?? ''}',
+      imageAspectRatio: (m['imageAspectRatio'] as num? ?? 0).toDouble(),
+      imageCount: (m['imageCount'] as num? ?? 1).toInt(),
+      imagesRevision: (m['imagesRevision'] as num? ?? 0).toInt(),
+      favoriteClicks: (m['favoriteClicks'] as num? ?? 0).toInt(),
+      viewsCount: (m['viewsCount'] as num? ?? 0).toInt(),
+      priceNegotiable: m['priceNegotiable'] == true,
+      isFree: m['isFree'] == true,
+      createdAt: (m['createdAt'] as num? ?? 0).toInt());
+}
+
+String _productPriceLabel(Product product, {bool showCents = false}) {
+  if (product.isFree) return 'Grátis';
+  if (product.priceNegotiable) return 'A combinar';
+  return 'R\$ ${product.price.toStringAsFixed(showCents ? 2 : 0)}';
+}
+
+class ProductCard extends StatelessWidget {
+  const ProductCard(
+      {required this.product,
+      required this.onTap,
+      this.favorite = false,
+      this.onFavorite,
+      this.onEdit,
+      super.key});
+  final Product product;
+  final bool favorite;
+  final VoidCallback onTap;
+  final VoidCallback? onFavorite;
+
+  /// Nos anúncios do próprio usuário, mostra o lápis no lugar do coração.
+  final VoidCallback? onEdit;
+  @override
+  Widget build(BuildContext context) => InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(22),
+      child: Container(
+          decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(22),
+              boxShadow: const [
+                BoxShadow(
+                    color: Color(0x11000000),
+                    blurRadius: 12,
+                    offset: Offset(0, 4))
+              ]),
+          clipBehavior: Clip.antiAlias,
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Stack(children: [
+              ProductImageFrame(product: product),
+              Positioned(
+                  top: 8,
+                  right: 8,
+                  child: IconButton.filled(
+                      tooltip: onEdit != null ? 'Editar anúncio' : null,
+                      onPressed: onEdit ?? onFavorite,
+                      style: IconButton.styleFrom(
+                          backgroundColor: Colors.white.withOpacity(.92),
+                          foregroundColor: onEdit != null ? _teal : _coral,
+                          minimumSize: const Size(38, 38)),
+                      icon: Icon(
+                          onEdit != null
+                              ? Icons.edit_outlined
+                              : favorite
+                                  ? Icons.favorite
+                                  : Icons.favorite_border,
+                          size: 20)))
+            ]),
+            Padding(
+                padding: const EdgeInsets.fromLTRB(11, 10, 11, 12),
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(product.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              color: _ink,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700)),
+                      const SizedBox(height: 4),
+                      Text(_productPriceLabel(product),
+                          style: const TextStyle(
+                              color: _coral,
+                              fontSize: 20,
+                              fontWeight: FontWeight.w800)),
+                      const SizedBox(height: 6),
+                      if (product.city.isNotEmpty)
+                        Row(children: [
+                          const Icon(Icons.location_on_outlined,
+                              size: 15, color: _muted),
+                          Expanded(
+                              child: Text(product.city,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                      color: _muted, fontSize: 11)))
+                        ]),
+                      const SizedBox(height: 7),
+                      Row(children: [
+                        const Icon(Icons.favorite_outline,
+                            color: _coral, size: 15),
+                        const SizedBox(width: 3),
+                        Text('${product.favoriteClicks}',
+                            style:
+                                const TextStyle(color: _muted, fontSize: 11)),
+                        const SizedBox(width: 10),
+                        const Icon(Icons.visibility_outlined,
+                            color: _muted, size: 15),
+                        const SizedBox(width: 3),
+                        Text('${product.viewsCount}',
+                            style: const TextStyle(color: _muted, fontSize: 11))
+                      ])
+                    ]))
+          ])));
+}
+
+class ProductDetailSheet extends StatelessWidget {
+  const ProductDetailSheet({required this.product, super.key});
+  final Product product;
+
+  Future<void> _contact(BuildContext context) async {
+    var rawPhone = product.ownerPhone;
+    if (rawPhone.isEmpty && product.ownerId.isNotEmpty) {
+      try {
+        final phoneSnapshot = await FirebaseDatabase.instance
+            .ref('users/${product.ownerId}/phone')
+            .get();
+        rawPhone = phoneSnapshot.value?.toString() ?? '';
+      } catch (_) {}
+    }
+    if (!context.mounted) return;
+    var phone = rawPhone.replaceAll(RegExp(r'\D'), '');
+    if (phone.length == 10 || phone.length == 11) phone = '55$phone';
+    if (phone.isEmpty) {
+      _showBaseMessage(context, 'Este anúncio não tem telefone de contato.');
+      return;
+    }
+    final message = Uri.encodeComponent(
+        'Olá! Tenho interesse no anúncio "${product.title}".');
+    final uri = Uri.parse('https://wa.me/$phone?text=$message');
+    if (!await launchUrl(uri, mode: LaunchMode.externalApplication) &&
+        context.mounted) {
+      _showBaseMessage(context, 'Não foi possível abrir o WhatsApp.');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+        builder: (context, constraints) => ClipRRect(
+          clipper: SheetClipper(constraints.maxHeight),
+          child: Material(color: _paper, child: _content(context)),
+        ),
+      );
+
+  Widget _stat(IconData icon, Color color, int count, String singular,
+          String plural) =>
+      Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(icon, color: color),
+        const SizedBox(width: 6),
+        Text('$count ${count == 1 ? singular : plural}',
+            style: const TextStyle(color: _muted)),
+      ]);
+
+  Widget _content(BuildContext context) => SafeArea(
+        top: false,
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Flexible(
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Stack(alignment: Alignment.topCenter, children: [
+                    ProductImageFrame(product: product, adaptHeight: true),
+                    Container(
+                        margin: const EdgeInsets.only(top: 10),
+                        width: 42,
+                        height: 4,
+                        decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(4),
+                            boxShadow: const [
+                              BoxShadow(color: Colors.black45, blurRadius: 4)
+                            ])),
+                    Positioned(
+                      top: 8,
+                      right: 8,
+                      child: IconButton.filled(
+                        tooltip: 'Fechar anúncio',
+                        onPressed: () => Navigator.of(context).pop(),
+                        style: IconButton.styleFrom(
+                          backgroundColor: Colors.white.withOpacity(.94),
+                          foregroundColor: _ink,
+                        ),
+                        icon: const Icon(Icons.close),
+                      ),
+                    ),
+                  ]),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 16, 20, 10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 6),
+                            decoration: BoxDecoration(
+                                color: const Color(0xFFEAE3CE),
+                                borderRadius: BorderRadius.circular(20)),
+                            child: Text(product.category,
+                                style: const TextStyle(
+                                    color: _teal,
+                                    fontWeight: FontWeight.w700))),
+                        const SizedBox(height: 10),
+                        Text(product.title,
+                            style: const TextStyle(
+                                color: _ink,
+                                fontSize: 25,
+                                fontWeight: FontWeight.w800)),
+                        const SizedBox(height: 5),
+                        Text(_productPriceLabel(product, showCents: true),
+                            style: const TextStyle(
+                                color: _coral,
+                                fontSize: 25,
+                                fontWeight: FontWeight.w800)),
+                        const SizedBox(height: 12),
+                        if (product.city.isNotEmpty)
+                          Row(children: [
+                            const Icon(Icons.location_on_outlined,
+                                color: _muted),
+                            const SizedBox(width: 6),
+                            Expanded(
+                                child: Text(product.city,
+                                    style: const TextStyle(
+                                        color: _muted, fontSize: 15)))
+                          ]),
+                        if (product.ownerName.isNotEmpty) ...[
+                          const SizedBox(height: 14),
+                          Row(children: [
+                            const Icon(Icons.person_outline, color: _teal),
+                            const SizedBox(width: 6),
+                            Expanded(
+                                child: Text(
+                                    'Anunciado por ${product.ownerName}',
+                                    style: const TextStyle(color: _muted)))
+                          ]),
+                        ],
+                        const SizedBox(height: 14),
+                        Wrap(spacing: 18, runSpacing: 8, children: [
+                          _stat(Icons.favorite_outline, _coral,
+                              product.favoriteClicks, 'curtida', 'curtidas'),
+                          // Soma a visualização registrada ao abrir o modal.
+                          _stat(
+                              Icons.visibility_outlined,
+                              _muted,
+                              product.viewsCount + 1,
+                              'visualização',
+                              'visualizações'),
+                        ]),
+                        if (product.description.trim().isNotEmpty) ...[
+                          const SizedBox(height: 20),
+                          const Text('Descrição',
+                              style: TextStyle(
+                                  color: _ink,
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w800)),
+                          const SizedBox(height: 8),
+                          WhatsAppText(product.description,
+                              onLink: (uri) => _openLink(context, uri),
+                              style: const TextStyle(
+                                  color: _ink, fontSize: 15, height: 1.4)),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          // Fora da rolagem: continua visível mesmo com fotos muito altas.
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+            child: FilledButton.icon(
+              onPressed: product.ownerId.isEmpty && product.ownerPhone.isEmpty
+                  ? null
+                  : () => _contact(context),
+              icon: const Icon(Icons.chat_bubble_outline),
+              label: const Text('Conversar com anunciante'),
+              style: FilledButton.styleFrom(
+                  backgroundColor: _coral,
+                  foregroundColor: Colors.white,
+                  minimumSize: const Size.fromHeight(54)),
+            ),
+          ),
+        ]),
+      );
+}
+
+/// Arredonda o topo do modal, exceto quando ele ocupa toda a altura disponível.
+class SheetClipper extends CustomClipper<RRect> {
+  const SheetClipper(this.maxHeight);
+  final double maxHeight;
+
+  @override
+  RRect getClip(Size size) {
+    final radius =
+        size.height >= maxHeight - .5 ? Radius.zero : const Radius.circular(28);
+    return RRect.fromRectAndCorners(Offset.zero & size,
+        topLeft: radius, topRight: radius);
+  }
+
+  @override
+  bool shouldReclip(SheetClipper oldClipper) =>
+      oldClipper.maxHeight != maxHeight;
+}
+
+class ProductImageFrame extends StatefulWidget {
+  const ProductImageFrame(
+      {required this.product, this.adaptHeight = false, super.key});
+  final Product product;
+
+  /// Com várias fotos, ajusta a altura à foto exibida.
+  final bool adaptHeight;
+  @override
+  State<ProductImageFrame> createState() => _ProductImageFrameState();
+}
+
+class _ProductImageFrameState extends State<ProductImageFrame> {
+  double _ratio = 1.25;
+  ProductPhoto? _coverPhoto;
+
+  // Reaproveita a capa entre rebuilds para não decodificá-la de novo.
+  ProductPhoto get _cover {
+    final current = _coverPhoto;
+    if (current != null &&
+        current.data == widget.product.imageBase64 &&
+        current.ratio == _ratio) {
+      return current;
+    }
+    return _coverPhoto = ProductPhoto(widget.product.imageBase64, _ratio);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _ratio = widget.product.imageAspectRatio > 0
+        ? widget.product.imageAspectRatio
+        : 1.25;
+    if (widget.product.imageAspectRatio <= 0) _readImageRatio();
+  }
+
+  @override
+  void didUpdateWidget(covariant ProductImageFrame oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.product.imageBase64 != widget.product.imageBase64 ||
+        oldWidget.product.imageAspectRatio != widget.product.imageAspectRatio) {
+      _ratio = widget.product.imageAspectRatio > 0
+          ? widget.product.imageAspectRatio
+          : 1.25;
+      if (widget.product.imageAspectRatio <= 0) _readImageRatio();
+    }
+  }
+
+  Future<void> _readImageRatio() async {
+    if (widget.product.imageBase64.isEmpty) return;
+    try {
+      final codec = await ui
+          .instantiateImageCodec(base64Decode(widget.product.imageBase64));
+      final frame = await codec.getNextFrame();
+      final ratio = frame.image.width / frame.image.height;
+      frame.image.dispose();
+      codec.dispose();
+      if (mounted) setState(() => _ratio = ratio.clamp(.4, 3.0).toDouble());
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final product = widget.product;
+    if (product.imageCount > 1) {
+      return PhotoCarousel(
+        key: ValueKey(
+            '${product.id}:${product.imagesRevision}:${product.imageCount}'),
+        cover: _cover,
+        count: product.imageCount,
+        adaptHeight: widget.adaptHeight,
+        loadExtras: () => loadExtraPhotos(product.id, product.imagesRevision),
+        fallback: ProductImage(product: product)._placeholder(),
+      );
+    }
+    return LayoutBuilder(builder: (context, constraints) {
+      final ratio = _ratio.clamp(.4, 3.0).toDouble();
+      final width = constraints.maxWidth;
+      final height = width / ratio;
+      return Center(
+          child: SizedBox(
+              width: width,
+              height: height,
+              child: ProductImage(product: product)));
+    });
+  }
+}
+
+class ProductImage extends StatelessWidget {
+  const ProductImage({required this.product, super.key});
+  final Product product;
+  @override
+  Widget build(BuildContext context) =>
+      Base64Image(data: product.imageBase64, fallback: _placeholder());
+
+  Widget _placeholder() {
+    final (icon, colors) = switch (product.category) {
+      'Casa' => (Icons.chair_alt, const [Color(0xFFE9E0CB), Color(0xFFB6A573)]),
+      'Eletrônicos' => (
+          Icons.headphones,
+          const [Color(0xFFE5E1D5), Color(0xFF98917C)]
+        ),
+      'Livros' => (
+          Icons.menu_book,
+          const [Color(0xFFEBDCC4), Color(0xFFAA8E53)]
+        ),
+      _ => (
+          Icons.volunteer_activism,
+          const [Color(0xFFF0D9D4), Color(0xFFC9837C)]
+        ),
+    };
+    return Container(
+        decoration: BoxDecoration(
+            gradient: LinearGradient(
+                colors: colors,
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight)),
+        child: Center(
+            child: Icon(icon, size: 58, color: Colors.white.withOpacity(.9))));
+  }
+}
+
+class AddProductSheet extends StatefulWidget {
+  const AddProductSheet(
+      {required this.userId,
+      required this.userName,
+      required this.userPhone,
+      this.adminMode = false,
+      this.editingProduct,
+      super.key});
+  final String userId, userName, userPhone;
+  final bool adminMode;
+  final Product? editingProduct;
+  @override
+  State<AddProductSheet> createState() => _AddProductSheetState();
+}
+
+class _AddProductSheetState extends State<AddProductSheet> {
+  final _title = TextEditingController();
+  final _price = TextEditingController();
+  final _description = TextEditingController();
+  final _picker = ImagePicker();
+  final _targetPhone = TextEditingController();
+  String? _category;
+  String? _city;
+  final List<ProductPhoto> _photos = [];
+  // Na edição, as fotos só podem ser alteradas depois de todas carregarem.
+  bool _photosReady = true;
+  bool _photosFailed = false;
+  bool _picking = false;
+  bool _priceNegotiable = false;
+  bool _isFree = false;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final product = widget.editingProduct;
+    if (product == null) return;
+    _title.text = product.title;
+    _description.text = product.description;
+    _price.text = product.priceNegotiable || product.isFree
+        ? ''
+        : _formatBrazilianReal(product.price);
+    _category = product.category;
+    _priceNegotiable = product.priceNegotiable;
+    _isFree = product.isFree;
+    if (product.imageBase64.isNotEmpty) {
+      _photos.add(ProductPhoto(product.imageBase64,
+          product.imageAspectRatio > 0 ? product.imageAspectRatio : 1.25));
+    }
+    if (product.imageCount > 1) {
+      _photosReady = false;
+      _loadExistingPhotos(product);
+    }
+    final city = product.city.replaceFirst(RegExp(r',\s*MG$'), '').trim();
+    _city = city.isEmpty ? null : city;
+    if (widget.adminMode) _targetPhone.text = product.ownerPhone;
+  }
+
+  Future<void> _loadExistingPhotos(Product product) async {
+    try {
+      final extras = await loadExtraPhotos(product.id, product.imagesRevision);
+      if (!mounted) return;
+      setState(() {
+        _photos.addAll(extras);
+        _photosReady = true;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _photosFailed = true);
+    }
+  }
+
+  Future<void> _pickImages() async {
+    final remaining = maxProductPhotos - _photos.length;
+    if (_picking || remaining <= 0) return;
+    setState(() => _picking = true);
+    try {
+      final List<XFile> files;
+      if (remaining == 1) {
+        // A seleção múltipla exige limite de pelo menos 2.
+        final file = await _picker.pickImage(
+            source: ImageSource.gallery, imageQuality: 65, maxWidth: 1000);
+        files = [if (file != null) file];
+      } else {
+        files = await _picker.pickMultiImage(
+            imageQuality: 65, maxWidth: 1000, limit: remaining);
+      }
+      final added = <ProductPhoto>[];
+      var failed = 0;
+      // Nem toda plataforma respeita o limite da seleção.
+      for (final file in files.take(remaining)) {
+        try {
+          added.add(await ProductPhoto.fromBytes(await file.readAsBytes()));
+        } catch (_) {
+          failed++;
+        }
+      }
+      if (!mounted) return;
+      setState(() => _photos.addAll(added));
+      if (failed > 0) {
+        _showBaseMessage(context, 'Não foi possível abrir $failed foto(s).');
+      } else if (files.length > remaining) {
+        _showBaseMessage(
+            context, 'O limite é de $maxProductPhotos fotos por anúncio.');
+      }
+    } catch (_) {
+      if (mounted) {
+        _showBaseMessage(context, 'Não foi possível selecionar as fotos.');
+      }
+    } finally {
+      if (mounted) setState(() => _picking = false);
+    }
+  }
+
+  Future<void> _save() async {
+    final priceText = _price.text.trim();
+    final price = _parseBrazilianReal(priceText);
+    // Um preço vazio sem marcação explícita continua sendo "A combinar".
+    final negotiable = !_isFree && (_priceNegotiable || priceText.isEmpty);
+    final targetPhone = widget.adminMode
+        ? _targetPhone.text.replaceAll(RegExp(r'\D'), '')
+        : widget.userPhone.replaceAll(RegExp(r'\D'), '');
+    if (_title.text.trim().isEmpty ||
+        _category == null ||
+        targetPhone.length < 10) {
+      _showBaseMessage(
+          context,
+          widget.adminMode
+              ? 'Preencha telefone, nome do anúncio e categoria.'
+              : 'Preencha nome e categoria.');
+      return;
+    }
+    if (!_isFree && !negotiable && (price == null || price < 0)) {
+      _showBaseMessage(context, 'Preço inválido. Corrija ou deixe em branco.');
+      return;
+    }
+    setState(() => _saving = true);
+    try {
+      var ownerName = widget.userName;
+      if (widget.adminMode) {
+        // A publicação também deve funcionar antes de o destinatário criar a conta.
+        try {
+          final userSnapshot =
+              await FirebaseDatabase.instance.ref('users/$targetPhone').get();
+          if (userSnapshot.value is Map) {
+            ownerName = '${(userSnapshot.value as Map)['name'] ?? 'Usuário'}';
+          } else {
+            ownerName = 'Usuário';
+          }
+        } catch (_) {
+          ownerName = 'Usuário';
+        }
+      }
+      final productData = {
+        'title': _title.text.trim(),
+        'description': _description.text.trim(),
+        'category': _category,
+        'price': _isFree || negotiable ? 0 : (price ?? 0),
+        'priceNegotiable': negotiable,
+        'isFree': _isFree,
+        // Cidades antigas, fora da lista de MG, são mantidas como estavam.
+        'city': municipiosMg.contains(_city) ? '$_city, MG' : (_city ?? ''),
+        'ownerId': widget.adminMode ? targetPhone : widget.userId,
+        'ownerName': ownerName,
+        'ownerPhone': targetPhone,
+        // Se as fotos atuais não carregaram, mantém as que estão no banco.
+        if (_photosReady) ...{
+          'imageBase64': _photos.isEmpty ? '' : _photos.first.data,
+          'imageAspectRatio': _photos.isEmpty ? 1.25 : _photos.first.ratio,
+          'imageCount': _photos.length,
+          'imagesRevision': DateTime.now().millisecondsSinceEpoch,
+        },
+      };
+      final database = FirebaseDatabase.instance.ref();
+      final id =
+          widget.editingProduct?.id ?? database.child('products').push().key!;
+      // Anúncio e fotos são gravados juntos: ou tudo é salvo, ou nada.
+      final extraPhotos = {
+        if (_photosReady)
+          'productImages/$id': _photos.length > 1
+              ? [for (final photo in _photos.skip(1)) photo.toMap()]
+              : null,
+      };
+      if (widget.editingProduct != null) {
+        await database.update({
+          for (final entry in productData.entries)
+            'products/$id/${entry.key}': entry.value,
+          ...extraPhotos,
+        });
+      } else {
+        await database.update({
+          'products/$id': {
+            ...productData,
+            'favoriteClicks': 0,
+            'viewsCount': 0,
+            'createdAt': ServerValue.timestamp,
+          },
+          ...extraPhotos,
+        });
+      }
+      if (mounted) Navigator.pop(context, true);
+    } catch (_) {
+      if (mounted)
+        _showBaseMessage(
+            context, 'Não foi possível publicar. Tente novamente.');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    _title.dispose();
+    _price.dispose();
+    _description.dispose();
+    _targetPhone.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+      padding: EdgeInsets.fromLTRB(
+          22, 12, 22, MediaQuery.viewInsetsOf(context).bottom + 22),
+      child: SingleChildScrollView(
+          child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+            Center(
+                child: Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                        color: Colors.black26,
+                        borderRadius: BorderRadius.circular(3)))),
+            const SizedBox(height: 20),
+            Text(
+                widget.editingProduct != null
+                    ? 'Editar anúncio'
+                    : widget.adminMode
+                        ? 'Anúncio para outro usuário'
+                        : 'Novo anúncio',
+                style: TextStyle(
+                    color: _ink, fontSize: 25, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 18),
+            if (widget.adminMode) ...[
+              TextField(
+                controller: _targetPhone,
+                keyboardType: TextInputType.phone,
+                inputFormatters: [BrazilianPhoneInputFormatter()],
+                decoration: const InputDecoration(
+                  labelText: 'Telefone do usuário / contato WhatsApp',
+                  hintText: '(31) 98826-4515',
+                  prefixIcon: Icon(Icons.phone_outlined),
+                  helperText:
+                      'Vincula o anúncio ao perfil e será usado para conversar.',
+                  helperMaxLines: 2,
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
+            if (_photosReady)
+              PhotoPickerGrid(
+                photos: _photos,
+                busy: _picking || _saving,
+                onAdd: _pickImages,
+                onRemove: (photo) => setState(() => _photos.remove(photo)),
+                onMove: (photo, index) => setState(() => _photos
+                  ..remove(photo)
+                  ..insert(index, photo)),
+              )
+            else if (_photosFailed)
+              const Text(
+                  'Não foi possível carregar as fotos. Elas serão mantidas se você salvar.',
+                  style: TextStyle(color: _muted))
+            else
+              const SkeletonBox(height: 130, radius: 18),
+            const SizedBox(height: 12),
+            TextField(
+                controller: _title,
+                decoration: const InputDecoration(
+                    labelText: 'O que você está desapegando?')),
+            const SizedBox(height: 12),
+            TextField(
+                controller: _description,
+                keyboardType: TextInputType.multiline,
+                textCapitalization: TextCapitalization.sentences,
+                minLines: 4,
+                maxLines: 10,
+                decoration: const InputDecoration(
+                    labelText: 'Descrição',
+                    alignLabelWithHint: true,
+                    hintText: 'Cole aqui a mesma mensagem do WhatsApp',
+                    helperText: 'Use *negrito*, _itálico_ e ~riscado~',
+                    helperMaxLines: 2)),
+            const SizedBox(height: 12),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              value: _priceNegotiable,
+              title: const Text('Preço a combinar'),
+              controlAffinity: ListTileControlAffinity.leading,
+              onChanged: _saving
+                  ? null
+                  : (value) => setState(() {
+                        _priceNegotiable = value ?? false;
+                        if (_priceNegotiable) {
+                          _isFree = false;
+                          _price.clear();
+                        }
+                      }),
+            ),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              value: _isFree,
+              title: const Text('Produto grátis'),
+              controlAffinity: ListTileControlAffinity.leading,
+              onChanged: _saving
+                  ? null
+                  : (value) => setState(() {
+                        _isFree = value ?? false;
+                        if (_isFree) {
+                          _priceNegotiable = false;
+                          _price.clear();
+                        }
+                      }),
+            ),
+            if (!_priceNegotiable && !_isFree)
+              TextField(
+                  controller: _price,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  inputFormatters: [BrazilianRealInputFormatter()],
+                  decoration: const InputDecoration(
+                      labelText: 'Preço (opcional)',
+                      prefixText: 'R\$ ',
+                      helperText:
+                          'Digite reais e centavos (2690 = R\$ 26,90)')),
+            const SizedBox(height: 12),
+            StreamBuilder<DatabaseEvent>(
+                stream: FirebaseDatabase.instance.ref('categories').onValue,
+                builder: (context, snapshot) {
+                  if (_isLoading(snapshot)) {
+                    return const SkeletonBox(height: 56, radius: 18);
+                  }
+                  final categories = snapshot.hasData
+                      ? snapshot.data!.snapshot.children
+                          .map((child) => '${child.child('name').value ?? ''}')
+                          .where((name) => name.trim().isNotEmpty)
+                          .toList()
+                      : <String>[];
+                  if (categories.isEmpty)
+                    return const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 10),
+                        child: Text(
+                            'O administrador ainda não cadastrou categorias.',
+                            style: TextStyle(color: _muted)));
+                  final selected =
+                      categories.contains(_category) ? _category : null;
+                  return DropdownButtonFormField<String>(
+                      value: selected,
+                      decoration: const InputDecoration(labelText: 'Categoria'),
+                      items: categories
+                          .map(
+                              (v) => DropdownMenuItem(value: v, child: Text(v)))
+                          .toList(),
+                      onChanged: (v) => setState(() => _category = v));
+                }),
+            const SizedBox(height: 12),
+            CityField(
+                value: _city,
+                enabled: !_saving,
+                onChanged: (city) => setState(() => _city = city)),
+            const SizedBox(height: 16),
+            FilledButton(
+                onPressed: _saving || _picking ? null : _save,
+                style: FilledButton.styleFrom(
+                    backgroundColor: _coral,
+                    foregroundColor: Colors.white,
+                    minimumSize: const Size.fromHeight(52)),
+                child: _saving
+                    ? const CircularProgressIndicator(color: Colors.white)
+                    : Text(widget.editingProduct != null
+                        ? 'Salvar alterações'
+                        : widget.adminMode
+                            ? 'Publicar para usuário'
+                            : 'Publicar anúncio')),
+          ])));
+}

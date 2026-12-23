@@ -1,0 +1,97 @@
+import 'package:flutter/material.dart';
+
+import 'masonry_grid.dart';
+import 'product_feed.dart';
+import 'skeleton.dart';
+
+/// Grade que monta poucos cards por vez e revela os próximos quando a rolagem
+/// se aproxima do fim. Precisa estar dentro de uma área rolável.
+class LazyMasonryGrid extends StatefulWidget {
+  const LazyMasonryGrid(
+      {required this.itemCount,
+      required this.itemBuilder,
+      this.hasMore = false,
+      this.onLoadMore,
+      this.resetKey,
+      super.key});
+  final int itemCount;
+  final Widget Function(int index) itemBuilder;
+
+  /// Há itens ainda não buscados no banco.
+  final bool hasMore;
+  final VoidCallback? onLoadMore;
+
+  /// Ao mudar (troca de filtro, por exemplo), volta a mostrar só os primeiros.
+  final Object? resetKey;
+
+  @override
+  State<LazyMasonryGrid> createState() => _LazyMasonryGridState();
+}
+
+class _LazyMasonryGridState extends State<LazyMasonryGrid> {
+  // Distância do fim, em pixels, em que os próximos começam a carregar.
+  static const _threshold = 500.0;
+  int _visible = feedPageSize;
+  ScrollPosition? _position;
+  bool _checkScheduled = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final position = Scrollable.of(context).position;
+    if (position != _position) {
+      _position?.removeListener(_scheduleCheck);
+      _position = position..addListener(_scheduleCheck);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant LazyMasonryGrid oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.resetKey != widget.resetKey) _visible = feedPageSize;
+  }
+
+  @override
+  void dispose() {
+    _position?.removeListener(_scheduleCheck);
+    super.dispose();
+  }
+
+  void _scheduleCheck() {
+    if (_checkScheduled) return;
+    _checkScheduled = true;
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        _checkScheduled = false;
+        if (mounted) _check();
+      })
+      ..ensureVisualUpdate();
+  }
+
+  void _check() {
+    final position = _position;
+    if (position == null ||
+        !position.hasContentDimensions ||
+        position.extentAfter > _threshold) {
+      return;
+    }
+    if (_visible < widget.itemCount) {
+      setState(() => _visible += feedPageSize);
+    } else if (widget.hasMore) {
+      widget.onLoadMore?.call();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // Também cobre telas altas, em que os primeiros cards não enchem a página.
+    _scheduleCheck();
+    final count = _visible < widget.itemCount ? _visible : widget.itemCount;
+    return MasonryGrid(children: [
+      for (var i = 0; i < count; i++) widget.itemBuilder(i),
+      if (widget.hasMore && count == widget.itemCount)
+        for (var i = 0; i < 2; i++)
+          ProductCardSkeleton(key: ValueKey('carregando-$i')),
+    ]);
+  }
+}
