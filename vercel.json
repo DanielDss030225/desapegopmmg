@@ -1,0 +1,7 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "git clone https://github.com/flutter/flutter.git --depth 1 --branch 3.44.2 .flutter-sdk && .flutter-sdk/bin/flutter config --no-analytics",
+  "buildCommand": ".flutter-sdk/bin/flutter build web --release",
+  "outputDirectory": "build/web"
+}
