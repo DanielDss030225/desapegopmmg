@@ -281,16 +281,25 @@ class _HeaderAccentStripePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     canvas.clipRect(Offset.zero & size);
+    // Base suave quase da mesma cor do cabeçalho na maior parte da largura.
     canvas.drawRect(
       Offset.zero & size,
-      Paint()..color = _headerBarDark,
+      Paint()..color = const Color(0xFFBDB59A),
     );
-    // Pequenas listras diagonais cáqui no lado esquerdo, como na Intranet.
-    final khakiPaint = Paint()..color = _headerBg;
+    // Listras diagonais escuras na esquerda, clareando suavemente até sumir.
     const stripeWidth = 4.5;
     const gap = 4.5;
     final skew = size.height;
-    final limit = (size.width * 0.22).clamp(90.0, 190.0);
+    final limit = (size.width * 0.28).clamp(110.0, 260.0);
+    final shader = const LinearGradient(
+      colors: [
+        _headerBarDark,
+        Color(0x80110C06),
+        Color(0x00110C06),
+      ],
+      stops: [0.0, 0.45, 1.0],
+    ).createShader(Rect.fromLTWH(0, 0, limit, size.height));
+    final stripePaint = Paint()..shader = shader;
     for (var x = -skew; x < limit; x += stripeWidth + gap) {
       final path = Path()
         ..moveTo(x + skew, 0)
@@ -298,7 +307,7 @@ class _HeaderAccentStripePainter extends CustomPainter {
         ..lineTo(x + stripeWidth, size.height)
         ..lineTo(x, size.height)
         ..close();
-      canvas.drawPath(path, khakiPaint);
+      canvas.drawPath(path, stripePaint);
     }
   }
 
