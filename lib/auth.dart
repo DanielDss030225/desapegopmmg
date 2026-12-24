@@ -105,15 +105,22 @@ abstract final class GuestNotifications {
 /// Como o visitante se identificou ao falar com um anunciante. Fica só no
 /// aparelho, para não precisar digitar tudo de novo.
 class GuestIdentity {
-  const GuestIdentity({required this.name, required this.number});
-  final String name, number;
-  static const _nameKey = 'guest.name', _numberKey = 'guest.number';
+  const GuestIdentity(
+      {required this.name, this.isPolice = false, this.number = ''});
+  final String name;
+  final bool isPolice;
+
+  /// Mantido para ler identificações antigas sem quebrar dados locais.
+  @Deprecated('Visitantes não informam mais número de polícia.')
+  final String number;
+
+  static const _nameKey = 'guest.name', _isPoliceKey = 'guest.isPolice';
 
   Future<void> save() async {
     try {
       final storage = await SharedPreferences.getInstance();
       await storage.setString(_nameKey, name);
-      await storage.setString(_numberKey, number);
+      await storage.setBool(_isPoliceKey, isPolice);
     } catch (error) {
       debugPrint('Identificação não salva: $error');
     }
@@ -123,9 +130,12 @@ class GuestIdentity {
     try {
       final storage = await SharedPreferences.getInstance();
       final name = storage.getString(_nameKey);
-      final number = storage.getString(_numberKey);
-      if (name == null || number == null) return null;
-      return GuestIdentity(name: name, number: number);
+      if (name == null) return null;
+      // Identificações antigas guardavam um número; ele só é usado para
+      // preservar a resposta Sim/Não, nunca volta a ser solicitado ou enviado.
+      final isPolice = storage.getBool(_isPoliceKey) ??
+          (storage.getString('guest.number')?.isNotEmpty ?? false);
+      return GuestIdentity(name: name, isPolice: isPolice);
     } catch (_) {
       return null;
     }

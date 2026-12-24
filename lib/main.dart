@@ -3659,9 +3659,7 @@ class ProductDetailSheet extends StatelessWidget {
         context: context,
         backgroundColor: _paper,
         maxWidth: 460,
-        builder: (_) => GuestContactSheet(
-            isListed: (number) async =>
-                await _databaseRegistry.load(number, '') != null),
+        builder: (_) => const GuestContactSheet(),
       );
       if (guest == null || !context.mounted) return;
     }

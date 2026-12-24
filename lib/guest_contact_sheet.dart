@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -13,25 +11,22 @@ const _muted = Color(0xFF706B5D);
 String contactMessage(String title, {GuestIdentity? guest}) => [
       'Olá! Tenho interesse no anúncio "$title".',
       if (guest != null)
-        '\n*Nome:* ${guest.name}\n*Número de polícia:* ${guest.number}',
+        '\n*Nome:* ${guest.name}\n*É policial:* ${guest.isPolice ? 'Sim' : 'Não'}',
     ].join('\n');
 
-/// Pede nome e número de polícia ao visitante antes da conversa. Fecha
+/// Pede nome e confirmação sobre ser policial antes da conversa. Fecha
 /// devolvendo um [GuestIdentity], ou nulo se a pessoa desistir.
 class GuestContactSheet extends StatefulWidget {
-  const GuestContactSheet({required this.isListed, super.key});
-
-  /// Diz se o número está na lista de militares.
-  final Future<bool> Function(String number) isListed;
+  const GuestContactSheet({super.key});
   @override
   State<GuestContactSheet> createState() => _GuestContactSheetState();
 }
 
 class _GuestContactSheetState extends State<GuestContactSheet> {
   final _name = TextEditingController();
-  final _number = TextEditingController();
-  bool _checking = false;
-  String? _nameError, _numberError;
+  bool? _isPolice;
+  bool _saving = false;
+  String? _nameError, _policeError;
 
   @override
   void initState() {
@@ -42,54 +37,32 @@ class _GuestContactSheetState extends State<GuestContactSheet> {
   Future<void> _fillFromLastTime() async {
     final last = await GuestIdentity.read();
     // Não apaga o que a pessoa já começou a digitar.
-    if (last == null ||
-        !mounted ||
-        _name.text.isNotEmpty ||
-        _number.text.isNotEmpty) {
+    if (last == null || !mounted || _name.text.isNotEmpty || _isPolice != null) {
       return;
     }
     _name.text = last.name;
-    _number.text = last.number;
+    _isPolice = last.isPolice;
+    setState(() {});
   }
 
   @override
   void dispose() {
     _name.dispose();
-    _number.dispose();
     super.dispose();
   }
 
   Future<void> _submit() async {
-    if (_checking) return;
+    if (_saving) return;
     final name = _name.text.trim().replaceAll(RegExp(r'\s+'), ' ');
-    final number = _number.text;
     setState(() {
       _nameError = name.length < 3 ? 'Informe seu nome.' : null;
-      _numberError = number.isEmpty ? 'Informe seu número de polícia.' : null;
-      _checking = _nameError == null && _numberError == null;
+      _policeError = _isPolice == null ? 'Selecione Sim ou Não.' : null;
+      _saving = _nameError == null && _policeError == null;
     });
-    if (!_checking) return;
-    String? error;
-    try {
-      final listed =
-          await widget.isListed(number).timeout(const Duration(seconds: 15));
-      if (listed) {
-        final guest = GuestIdentity(name: name, number: number);
-        await guest.save();
-        if (mounted) Navigator.pop(context, guest);
-        return;
-      }
-      error = 'Este número não está na lista de militares cadastrados.';
-    } catch (_) {
-      error =
-          'Não foi possível conferir. Verifique a internet e tente de novo.';
-    }
-    if (mounted) {
-      setState(() {
-        _numberError = error;
-        _checking = false;
-      });
-    }
+    if (!_saving) return;
+    final guest = GuestIdentity(name: name, isPolice: _isPolice!);
+    await guest.save();
+    if (mounted) Navigator.pop(context, guest);
   }
 
   @override
@@ -114,12 +87,12 @@ class _GuestContactSheetState extends State<GuestContactSheet> {
                       icon: const Icon(Icons.close)),
                 ]),
                 const Text(
-                    'Seu nome e número de polícia vão na mensagem para o anunciante.',
+                    'Informe seu nome e diga se você é policial. Essas informações vão na mensagem para o anunciante.',
                     style: TextStyle(color: _muted, height: 1.4)),
                 const SizedBox(height: 18),
                 TextField(
                   controller: _name,
-                  enabled: !_checking,
+                  enabled: !_saving,
                   textCapitalization: TextCapitalization.words,
                   textInputAction: TextInputAction.next,
                   inputFormatters: [LengthLimitingTextInputFormatter(60)],
@@ -129,36 +102,43 @@ class _GuestContactSheetState extends State<GuestContactSheet> {
                       prefixIcon: const Icon(Icons.person_outline)),
                 ),
                 const SizedBox(height: 14),
-                TextField(
-                  controller: _number,
-                  enabled: !_checking,
-                  keyboardType: TextInputType.number,
-                  textInputAction: TextInputAction.done,
-                  onSubmitted: (_) => _submit(),
-                  inputFormatters: [
-                    FilteringTextInputFormatter.digitsOnly,
-                    LengthLimitingTextInputFormatter(10),
+                const Text('Você é policial?',
+                    style: TextStyle(color: _ink, fontWeight: FontWeight.w600)),
+                const SizedBox(height: 8),
+                SegmentedButton<bool>(
+                  segments: const [
+                    ButtonSegment(value: true, label: Text('Sim')),
+                    ButtonSegment(value: false, label: Text('Não')),
                   ],
-                  decoration: InputDecoration(
-                      labelText: 'Número de polícia',
-                      hintText: 'Somente números, com o dígito',
-                      errorText: _numberError,
-                      errorMaxLines: 3,
-                      prefixIcon: const Icon(Icons.badge_outlined)),
+                  selected: _isPolice == null ? {} : {_isPolice!},
+                  showSelectedIcon: false,
+                  onSelectionChanged: _saving
+                      ? null
+                      : (selection) => setState(() {
+                            _isPolice = selection.first;
+                            _policeError = null;
+                          }),
                 ),
+                if (_policeError != null) ...[
+                  const SizedBox(height: 6),
+                  Text(_policeError!,
+                      style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                          fontSize: 12)),
+                ],
                 const SizedBox(height: 20),
                 FilledButton.icon(
-                  onPressed: _checking ? null : _submit,
+                  onPressed: _saving ? null : _submit,
                   style: FilledButton.styleFrom(
                       backgroundColor: _red,
                       foregroundColor: Colors.white,
                       minimumSize: const Size.fromHeight(52)),
-                  icon: _checking
+                  icon: _saving
                       ? const SizedBox.square(
                           dimension: 20,
                           child: CircularProgressIndicator(strokeWidth: 2))
                       : const Icon(Icons.chat_bubble_outline),
-                  label: Text(_checking ? 'Conferindo...' : 'Abrir conversa'),
+                  label: Text(_saving ? 'Salvando...' : 'Abrir conversa'),
                 ),
               ]),
         ),
