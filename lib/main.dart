@@ -39,7 +39,7 @@ const _databaseUrl = String.fromEnvironment(
   defaultValue: 'https://desapego-pmmg-default-rtdb.firebaseio.com',
 );
 
-// Paleta inspirada na Intranet e no brasão da PMMG: cáqui, areia, preto e marfim.
+// Paleta em cáqui, areia, preto e marfim.
 const _coral = Color(0xFFB51F2B);
 const _teal = Color(0xFF7D6C38);
 const _ink = Color(0xFF151412);
@@ -228,7 +228,7 @@ class DesapegoApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-        title: 'Desapego PMMG',
+        title: 'Desapego Operacional',
         debugShowCheckedModeBanner: false,
         theme: ThemeData(
           useMaterial3: true,
@@ -771,7 +771,7 @@ class _LoginScreenState extends State<LoginScreen> {
     final panel = _LoginPanel(
       title: switch (_step) {
         _LoginStep.createPassword => 'Olá, ${_user!.name}!',
-        _LoginStep.identify || _LoginStep.password => 'Desapego PMMG',
+        _LoginStep.identify || _LoginStep.password => 'Desapego Operacional',
       },
       subtitle: switch (_step) {
         _LoginStep.identify => _askNumber
@@ -1234,7 +1234,7 @@ class _LoginHeader extends StatelessWidget {
               'assets/shield_logo.png',
               height: logoHeight,
               fit: BoxFit.contain,
-              semanticLabel: 'Brasão Desapego PMMG',
+              semanticLabel: 'Logo Desapego Operacional',
             ),
           ),
         ],
@@ -1538,12 +1538,22 @@ class Brand extends StatelessWidget {
   final bool showShield;
   @override
   Widget build(BuildContext context) {
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final brandSize = showShield && !isWideLayout(context)
+        ? screenWidth < 380
+            ? 16.0
+            : screenWidth < 440
+                ? 18.0
+                : 20.0
+        : size;
     final text = RichText(
       text: TextSpan(
-          style: TextStyle(fontSize: size, fontWeight: FontWeight.w800),
+          style: TextStyle(fontSize: brandSize, fontWeight: FontWeight.w800),
           children: const [
             TextSpan(text: 'Desapego', style: TextStyle(color: _ink)),
-            TextSpan(text: ' PMMG', style: TextStyle(color: Color(0xFF5D5026))),
+            TextSpan(
+                text: ' Operacional',
+                style: TextStyle(color: Color(0xFF5D5026))),
           ]),
     );
     if (!showShield) return text;
@@ -1552,9 +1562,9 @@ class Brand extends StatelessWidget {
       children: [
         Image.asset(
           'assets/shield_logo.png',
-          height: size * 1.45,
+          height: brandSize * 1.45,
           fit: BoxFit.contain,
-          semanticLabel: 'Brasão Desapego PMMG',
+          semanticLabel: 'Logo Desapego Operacional',
         ),
         const SizedBox(width: 10),
         text,

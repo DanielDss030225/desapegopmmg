@@ -17,12 +17,12 @@
   <path d="M52 28h1336a16 16 0 0 1 16 16v48H36V44a16 16 0 0 1 16-16Z" fill="#f6f5f3"/>
   <circle cx="64" cy="59" r="6" fill="#df8178"/><circle cx="85" cy="59" r="6" fill="#e6c56d"/><circle cx="106" cy="59" r="6" fill="#8eb48e"/>
   <rect x="218" y="43" width="790" height="32" rx="16" fill="#fff" stroke="#e7e4de"/>
-  <text x="244" y="64" class="sans muted" font-size="13">🔒  desapegapmmg.com.br</text>
+  <text x="244" y="64" class="sans muted" font-size="13">🔒  Desapego Operacional</text>
   <text x="1322" y="65" class="sans muted" font-size="17">⋯</text>
   <!-- header -->
   <rect x="36" y="92" width="1368" height="92" fill="#fbf9f2"/>
   <text x="92" y="149" class="sans red" font-size="34" font-weight="800">Desapega</text>
-  <text x="286" y="149" class="sans gold" font-size="34" font-weight="800">PMMG</text>
+  <text x="270" y="149" class="sans gold" font-size="27" font-weight="800">Operacional</text>
   <text x="92" y="169" class="sans muted" font-size="13" letter-spacing="1.5">UM NOVO LAR PARA O QUE VOCÊ JÁ NÃO USA</text>
   <rect x="425" y="116" width="465" height="48" rx="24" fill="white" stroke="#e6e0d2"/>
   <circle cx="450" cy="139" r="8" fill="none" stroke="#8b7840" stroke-width="2"/><path d="m456 145 7 7" stroke="#8b7840" stroke-width="2" stroke-linecap="round"/>
@@ -80,5 +80,5 @@
     <rect x="1007" y="674" width="286" height="248" rx="18" fill="#fff"/><rect x="1007" y="674" width="286" height="151" rx="18" fill="url(#bookbg)"/><path d="M1007 798q78-22 144-9t142-16v52h-286Z" fill="#805f3f" opacity=".3"/><rect x="1075" y="705" width="151" height="95" rx="5" fill="#684b31"/><path d="M1085 718h130v21h-130zm0 31h130v20h-130zm0 30h130v18h-130z" fill="#d6c19b"/><path d="M1090 718v21m14-21v21m20-21v21m31-21v21m18-21v21m-81 10v20m22-20v20m15-20v20m25-20v20m21-20v20m-83 10v18m13-18v18m24-18v18m31-18v18m17-18v18" stroke="#98754e" stroke-width="3"/><circle cx="1260" cy="700" r="17" fill="#fff" opacity=".96"/><text x="1260" y="706" class="sans red" font-size="19" text-anchor="middle">♡</text>
     <text x="1026" y="855" class="sans ink" font-size="16" font-weight="700">Estante de madeira</text><text x="1026" y="883" class="sans red" font-size="19" font-weight="750">Grátis</text><text x="1026" y="905" class="sans muted" font-size="12">⌖  Betim, MG  ·  8 km</text>
   </g>
-  <text x="720" y="954" class="sans muted" font-size="12" text-anchor="middle">DESAPEGA PMMG  ·  COMPRE, VENDA E COMPARTILHE COM A COMUNIDADE</text>
+  <text x="720" y="954" class="sans muted" font-size="12" text-anchor="middle">DESAPEGO OPERACIONAL  ·  COMPRE, VENDA E COMPARTILHE COM A COMUNIDADE</text>
 </svg>

@@ -9,7 +9,7 @@ const _headerActiveLine = Color(0xFF6E5E2D);
 const _headerSearchFill = Color(0xFFF3F0E9);
 const _headerSearchBorder = Color(0xFFB5AD91);
 
-/// Cabeçalho fixo inspirado no visual da Intranet PMMG. No celular, uma lupa
+/// Cabeçalho fixo do aplicativo. No celular, uma lupa
 /// revela o campo de pesquisa; no computador, ele fica sempre visível ao lado
 /// da logo, seguido do menu.
 class AppHeader extends StatefulWidget {

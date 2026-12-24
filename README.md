@@ -1,4 +1,4 @@
-# Desapega PMMG
+# Desapego Operacional
 
 Aplicativo Flutter com catálogo filtrável, favoritos, perfil com anúncios do usuário e cadastro pelo telefone e número de polícia. O catálogo busca os anúncios de 6 em 6 conforme a rolagem (o índice `createdAt` nas regras evita que o banco envie todos de uma vez) e mostra apenas anúncios do Realtime Database; não há produtos de demonstração. Os cards e a imagem no detalhe mantêm a proporção da foto enviada. Cada anúncio abre em um bottom sheet com informações e botão para conversar pelo WhatsApp.
 
