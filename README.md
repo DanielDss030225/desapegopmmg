@@ -42,7 +42,7 @@ A entrada não comprova que o telefone ou o número de polícia são de quem faz
 
 3. Para liberar uma nova senha a quem esqueceu, apague `senhas/{numero}` e `policiais/{numero}/passwordSet`. Na próxima entrada, o app pede para criar outra.
 
-4. Para Android/iOS, registre os aplicativos nativos no Firebase e configure `google-services.json` / `GoogleService-Info.plist` e os identificadores nativos.
+4. Parsa Android/iOS, registre os aplicativos nativos no Firebase e configure `google-services.json` / `GoogleService-Info.plist` e os identificadores nativos.
 
 5. Ative o Firebase Storage no projeto `orange-fast` e configure as regras do bucket para permitir leitura dos vídeos e envio de arquivos de vídeo de até 100 MB. A conta própria do app não é uma credencial do Firebase Storage, portanto as regras do Storage precisam ser revisadas no Console antes de liberar o envio em produção.
 
