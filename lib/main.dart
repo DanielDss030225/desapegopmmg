@@ -10,7 +10,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'package:video_player/video_player.dart';
 
 import 'access_log.dart';
 import 'app_header.dart';
@@ -22,6 +21,7 @@ import 'edit_profile_sheet.dart';
 import 'guest_contact_sheet.dart';
 import 'layout.dart';
 import 'lazy_masonry_grid.dart';
+import 'listing_video.dart';
 import 'municipios_mg.dart';
 import 'notifications.dart';
 import 'product_feed.dart';
@@ -3252,6 +3252,7 @@ class Product {
       this.description = '',
       this.videoUrl = '',
       this.videoStoragePath = '',
+      this.videoAspectRatio = 0,
       this.imageAspectRatio = 1.25,
       this.imageCount = 1,
       this.imagesRevision = 0,
@@ -3274,6 +3275,9 @@ class Product {
       videoUrl,
       videoStoragePath;
   final double imageAspectRatio;
+
+  /// 0 em anúncios de antes de a proporção do vídeo ser gravada.
+  final double videoAspectRatio;
 
   /// Total de fotos, contando a capa. As demais ficam em `productImages/{id}`.
   final int imageCount;
@@ -3371,6 +3375,7 @@ Product _productFrom(DataSnapshot child) {
       description: '${m['description'] ?? ''}',
       videoUrl: '${m['videoUrl'] ?? ''}',
       videoStoragePath: '${m['videoStoragePath'] ?? ''}',
+      videoAspectRatio: (m['videoAspectRatio'] as num? ?? 0).toDouble(),
       imageAspectRatio: (m['imageAspectRatio'] as num? ?? 0).toDouble(),
       imageCount: (m['imageCount'] as num? ?? 1).toInt(),
       imagesRevision: (m['imagesRevision'] as num? ?? 0).toInt(),
@@ -3704,7 +3709,9 @@ class ProductDetailSheet extends StatelessWidget {
               child: SizedBox.expand(
                 child: product.videoUrl.isNotEmpty
                     ? ListingVideoPlayer(
-                        key: ValueKey(product.videoUrl), url: product.videoUrl)
+                        key: ValueKey(product.videoUrl),
+                        url: product.videoUrl,
+                        fill: true)
                     : ProductImageFrame(
                         product: product,
                         adaptHeight: true,
@@ -3836,12 +3843,10 @@ class ProductDetailSheet extends StatelessWidget {
                 children: [
                   Stack(alignment: Alignment.topCenter, children: [
                     if (product.videoUrl.isNotEmpty)
-                      AspectRatio(
-                        aspectRatio: 16 / 9,
-                        child: ListingVideoPlayer(
-                            key: ValueKey(product.videoUrl),
-                            url: product.videoUrl),
-                      )
+                      ListingVideoPlayer(
+                          key: ValueKey(product.videoUrl),
+                          url: product.videoUrl,
+                          aspectRatio: product.videoAspectRatio)
                     else
                       ProductImageFrame(product: product, adaptHeight: true),
                     Container(
@@ -3895,65 +3900,6 @@ class ProductDetailSheet extends StatelessWidget {
           ),
         ]),
       );
-}
-
-class ListingVideoPlayer extends StatefulWidget {
-  const ListingVideoPlayer({required this.url, super.key});
-  final String url;
-
-  @override
-  State<ListingVideoPlayer> createState() => _ListingVideoPlayerState();
-}
-
-class _ListingVideoPlayerState extends State<ListingVideoPlayer> {
-  late final VideoPlayerController _controller =
-      VideoPlayerController.networkUrl(Uri.parse(widget.url))
-        ..initialize().then((_) {
-          if (mounted) setState(() {});
-        }).catchError((Object _) {
-          if (mounted) setState(() {});
-        });
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (!_controller.value.isInitialized) {
-      return const ColoredBox(
-        color: _ink,
-        child: Center(child: CircularProgressIndicator(color: Colors.white)),
-      );
-    }
-    return ColoredBox(
-      color: _ink,
-      child: Stack(alignment: Alignment.center, children: [
-        Center(
-          child: AspectRatio(
-            aspectRatio: _controller.value.aspectRatio,
-            child: VideoPlayer(_controller),
-          ),
-        ),
-        IconButton.filled(
-          tooltip:
-              _controller.value.isPlaying ? 'Pausar vídeo' : 'Reproduzir vídeo',
-          onPressed: () => setState(() {
-            if (_controller.value.isPlaying) {
-              _controller.pause();
-            } else {
-              _controller.play();
-            }
-          }),
-          iconSize: 34,
-          icon: Icon(
-              _controller.value.isPlaying ? Icons.pause : Icons.play_arrow),
-        ),
-      ]),
-    );
-  }
 }
 
 /// Arredonda o topo do modal, exceto quando ele ocupa toda a altura disponível.
@@ -4042,15 +3988,8 @@ class _ProductImageFrameState extends State<ProductImageFrame> {
   Widget build(BuildContext context) {
     final product = widget.product;
     if (product.videoUrl.isNotEmpty && !widget.fillAvailable) {
-      return AspectRatio(
-        aspectRatio: 16 / 9,
-        child: ColoredBox(
-          color: _ink,
-          child: const Center(
-              child: Icon(Icons.play_circle_outline,
-                  size: 52, color: Colors.white)),
-        ),
-      );
+      return AutoplayVideo(
+          url: product.videoUrl, aspectRatio: product.videoAspectRatio);
     }
     if (product.imageCount > 1) {
       return PhotoCarousel(
@@ -4428,6 +4367,7 @@ class _AddProductSheetState extends State<AddProductSheet> {
       final oldVideoPath = widget.editingProduct?.videoStoragePath ?? '';
       var videoUrl = widget.editingProduct?.videoUrl ?? '';
       var videoPath = oldVideoPath;
+      var videoRatio = widget.editingProduct?.videoAspectRatio ?? 0.0;
       if (_videoMode) {
         if (_videoFile != null) {
           final storage = await _videosStorage();
@@ -4450,10 +4390,12 @@ class _AddProductSheetState extends State<AddProductSheet> {
           });
           final snapshot = await upload;
           videoUrl = await snapshot.ref.getDownloadURL();
+          videoRatio = await readVideoRatio(videoUrl);
         }
       } else {
         videoUrl = '';
         videoPath = '';
+        videoRatio = 0;
       }
       final productData = {
         'title': _title.text.trim(),
@@ -4469,6 +4411,7 @@ class _AddProductSheetState extends State<AddProductSheet> {
         'ownerPhone': targetPhone,
         'videoUrl': videoUrl,
         'videoStoragePath': videoPath,
+        'videoAspectRatio': videoRatio,
         // Se as fotos atuais não carregaram, mantém as que estão no banco.
         if (_photosReady) ...{
           'imageBase64':
@@ -4610,14 +4553,12 @@ class _AddProductSheetState extends State<AddProductSheet> {
                 )
               else if (widget.editingProduct?.videoUrl.isNotEmpty == true)
                 Column(children: [
-                  AspectRatio(
-                    aspectRatio: 16 / 9,
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(16),
-                      child: ListingVideoPlayer(
-                        key: ValueKey(widget.editingProduct!.videoUrl),
-                        url: widget.editingProduct!.videoUrl,
-                      ),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(16),
+                    child: ListingVideoPlayer(
+                      key: ValueKey(widget.editingProduct!.videoUrl),
+                      url: widget.editingProduct!.videoUrl,
+                      aspectRatio: widget.editingProduct!.videoAspectRatio,
                     ),
                   ),
                   TextButton.icon(
