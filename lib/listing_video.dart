@@ -198,16 +198,27 @@ class _ListingVideoPlayerState extends State<ListingVideoPlayer> {
           child: CircularProgressIndicator(color: Colors.white));
     }
     return Stack(alignment: Alignment.center, children: [
-      _fitted(_controller),
-      // Acompanha o vídeo: ao terminar, volta a mostrar "reproduzir".
+      GestureDetector(
+        onTap: () {
+          if (_controller.value.isPlaying) {
+            _controller.pause();
+          } else {
+            _controller.play();
+          }
+        },
+        child: _fitted(_controller),
+      ),
+      // O botão de play só aparece enquanto o vídeo está pausado.
       ValueListenableBuilder(
         valueListenable: _controller,
-        builder: (_, value, __) => IconButton.filled(
-          tooltip: value.isPlaying ? 'Pausar vídeo' : 'Reproduzir vídeo',
-          onPressed: value.isPlaying ? _controller.pause : _controller.play,
-          iconSize: 34,
-          icon: Icon(value.isPlaying ? Icons.pause : Icons.play_arrow),
-        ),
+        builder: (_, value, __) => value.isPlaying
+            ? const SizedBox.shrink()
+            : IconButton.filled(
+                tooltip: 'Reproduzir vídeo',
+                onPressed: _controller.play,
+                iconSize: 34,
+                icon: const Icon(Icons.play_arrow),
+              ),
       ),
     ]);
   }
