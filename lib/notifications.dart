@@ -18,6 +18,7 @@ class AppNotification {
       required this.ownerName,
       required this.productTitle,
       this.isFree = false,
+      this.isBuying = false,
       this.createdAt = 0});
 
   factory AppNotification.fromMap(String id, Map<Object?, Object?> data) =>
@@ -27,10 +28,11 @@ class AppNotification {
           ownerName: '${data['ownerName'] ?? 'Usuário'}',
           productTitle: '${data['productTitle'] ?? 'novo anúncio'}',
           isFree: data['isFree'] == true,
+          isBuying: data['listingType'] == 'buy',
           createdAt: (data['createdAt'] as num? ?? 0).toInt());
 
   final String id, ownerId, ownerName, productTitle;
-  final bool isFree;
+  final bool isFree, isBuying;
   final int createdAt;
 }
 
@@ -125,7 +127,7 @@ String timeAgo(int createdAt, DateTime now) {
   return '${two(date.day)}/${two(date.month)}/${date.year}';
 }
 
-/// "Lucas Ferreira está vendendo: Bicicleta".
+/// "Lucas Ferreira está vendendo/comprando: Bicicleta".
 class NotificationText extends StatelessWidget {
   const NotificationText(
       {required this.notification, this.own = false, this.maxLines, super.key});
@@ -140,7 +142,11 @@ class NotificationText extends StatelessWidget {
       TextSpan(children: [
         TextSpan(text: own ? 'Você' : notification.ownerName, style: bold),
         TextSpan(
-            text: notification.isFree ? ' está doando: ' : ' está vendendo: '),
+            text: notification.isBuying
+                ? ' está comprando: '
+                : notification.isFree
+                    ? ' está doando: '
+                    : ' está vendendo: '),
         TextSpan(text: notification.productTitle, style: bold),
       ]),
       maxLines: maxLines,

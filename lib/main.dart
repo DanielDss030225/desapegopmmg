@@ -47,6 +47,7 @@ const _muted = Color(0xFF6B6556);
 const _paper = Color(0xFFF8F7F3);
 const _cardBg = Color(0xFFF3F0E9);
 const _cardBorder = Color(0xFFE5DECE);
+const _gold = Color(0xFF9A8448);
 
 /// Verdadeiro só até a primeira resposta. Não usa ConnectionState.waiting
 /// porque ele volta a ocorrer a cada rebuild, mesmo já havendo dados.
@@ -2561,7 +2562,7 @@ class _CpfInputFormatter extends TextInputFormatter {
   }
 }
 
-/// Anúncios do próprio usuário, separados entre à venda e vendidos.
+/// Anúncios do próprio usuário, separados entre ativos e concluídos.
 class MyAdsSection extends StatefulWidget {
   const MyAdsSection(
       {required this.products, required this.cardBuilder, super.key});
@@ -2601,11 +2602,11 @@ class _MyAdsSectionState extends State<MyAdsSection>
           ButtonSegment(
               value: false,
               icon: const Icon(Icons.storefront_outlined, size: 19),
-              label: Text('À venda (${available.length})')),
+              label: Text('Ativos (${available.length})')),
           ButtonSegment(
               value: true,
-              icon: const Icon(Icons.sell_outlined, size: 19),
-              label: Text('Vendidos (${sold.length})')),
+              icon: const Icon(Icons.check_circle_outline, size: 19),
+              label: Text('Concluídos (${sold.length})')),
         ],
         selected: {_showSold},
         onSelectionChanged: (value) => setState(() => _showSold = value.first),
@@ -2624,10 +2625,10 @@ class _MyAdsSectionState extends State<MyAdsSection>
               const SizedBox(height: 8),
               Text(
                   _showSold
-                      ? 'Quando vender algo, toque em "Marcar como vendido" no anúncio e ele aparecerá aqui.'
+                      ? 'Anúncios concluídos aparecem aqui.'
                       : widget.products.isEmpty
                           ? 'Você ainda não tem anúncios.'
-                          : 'Você não tem anúncios à venda.',
+                          : 'Você não tem anúncios ativos.',
                   textAlign: TextAlign.center,
                   style: const TextStyle(color: _muted))
             ]))
@@ -3001,8 +3002,10 @@ class AdminScreen extends StatelessWidget {
                           children: [
                             IconButton(
                               tooltip: product.isSold
-                                  ? 'Marcar como disponível'
-                                  : 'Marcar como vendido',
+                                  ? 'Reabrir anúncio'
+                                  : product.isBuying
+                                      ? 'Marcar procura como concluída'
+                                      : 'Marcar como vendido',
                               onPressed: () =>
                                   _toggleProductSold(context, product),
                               icon: Icon(
@@ -3260,6 +3263,7 @@ class Product {
       this.viewsCount = 0,
       this.priceNegotiable = false,
       this.isFree = false,
+      this.listingType = 'sell',
       this.isSold = false,
       this.soldAt = 0,
       this.createdAt = 0});
@@ -3286,6 +3290,9 @@ class Product {
   final int imagesRevision;
   final int favoriteClicks, viewsCount;
   final bool priceNegotiable, isFree, isSold;
+  /// `buy` para quem procura comprar; anúncios antigos são `sell`.
+  final String listingType;
+  bool get isBuying => listingType == 'buy';
   final double price;
   final int createdAt, soldAt;
 }
@@ -3383,6 +3390,7 @@ Product _productFrom(DataSnapshot child) {
       viewsCount: (m['viewsCount'] as num? ?? 0).toInt(),
       priceNegotiable: m['priceNegotiable'] == true,
       isFree: m['isFree'] == true,
+      listingType: m['listingType'] == 'buy' ? 'buy' : 'sell',
       isSold: m['isSold'] == true,
       soldAt: (m['soldAt'] as num? ?? 0).toInt(),
       createdAt: (m['createdAt'] as num? ?? 0).toInt());
@@ -3424,7 +3432,8 @@ Future<void> _notifyNewProduct(
     required String ownerId,
     required String ownerName,
     required String title,
-    required bool isFree}) async {
+    required bool isFree,
+    required bool isBuying}) async {
   try {
     await FirebaseDatabase.instance.ref('notifications/$productId').set({
       'productId': productId,
@@ -3432,6 +3441,7 @@ Future<void> _notifyNewProduct(
       'ownerId': ownerId,
       'ownerName': ownerName,
       'isFree': isFree,
+      'listingType': isBuying ? 'buy' : 'sell',
       'createdAt': ServerValue.timestamp,
     });
   } catch (error) {
@@ -3543,7 +3553,7 @@ class ProductCard extends StatelessWidget {
                     decoration: BoxDecoration(
                         color: _ink.withValues(alpha: .82),
                         borderRadius: BorderRadius.circular(20)),
-                    child: const Text('VENDIDO',
+                    child: Text(product.isBuying ? 'CONCLUÍDO' : 'VENDIDO',
                         style: TextStyle(
                             color: Colors.white,
                             fontSize: 10,
@@ -3551,6 +3561,23 @@ class ProductCard extends StatelessWidget {
                             letterSpacing: .7)),
                   ),
                 ),
+              Positioned(
+                left: 8,
+                top: 8,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                      color: product.isBuying ? _teal : _ink.withOpacity(.82),
+                      borderRadius: BorderRadius.circular(20)),
+                  child: Text(product.isBuying ? 'COMPRANDO' : 'VENDENDO',
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: .7)),
+                ),
+              ),
               if (onEdit != null || onFavorite != null)
                 Positioned(
                     top: 8,
@@ -3632,8 +3659,10 @@ class ProductCard extends StatelessWidget {
                             child: FittedBox(
                                 fit: BoxFit.scaleDown,
                                 child: Text(product.isSold
-                                    ? 'Voltar a vender'
-                                    : 'Marcar como vendido')),
+                                    ? 'Reabrir anúncio'
+                                    : product.isBuying
+                                        ? 'Marcar como concluído'
+                                        : 'Marcar como vendido')),
                           ),
                         ),
                       ],
@@ -3750,8 +3779,11 @@ class ProductDetailSheet extends StatelessWidget {
         icon: Icon(product.isSold
             ? Icons.check_circle_outline
             : Icons.chat_bubble_outline),
-        label: Text(
-            product.isSold ? 'Anúncio vendido' : 'Conversar com anunciante'),
+        label: Text(product.isSold
+            ? product.isBuying
+                ? 'Procura encerrada'
+                : 'Anúncio vendido'
+            : 'Conversar com anunciante'),
         style: FilledButton.styleFrom(
             backgroundColor: _coral,
             foregroundColor: Colors.white,
@@ -3763,15 +3795,11 @@ class ProductDetailSheet extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                decoration: BoxDecoration(
-                    color: const Color(0xFFEAE3CE),
-                    borderRadius: BorderRadius.circular(20)),
-                child: Text(product.category,
-                    style: const TextStyle(
-                        color: _teal, fontWeight: FontWeight.w700))),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              _detailTag(product.category, _teal),
+              _detailTag(product.isBuying ? 'COMPRANDO' : 'VENDENDO',
+                  product.isBuying ? _teal : _gold),
+            ]),
             const SizedBox(height: 10),
             Text(product.title,
                 style: const TextStyle(
@@ -3831,6 +3859,14 @@ class ProductDetailSheet extends StatelessWidget {
             style: const TextStyle(color: _muted)),
       ]);
 
+  Widget _detailTag(String label, Color color) => Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+          color: const Color(0xFFEAE3CE),
+          borderRadius: BorderRadius.circular(20)),
+      child: Text(label,
+          style: TextStyle(color: color, fontWeight: FontWeight.w700)));
+
   Widget _content(BuildContext context) => SafeArea(
         top: false,
         child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -3888,7 +3924,9 @@ class ProductDetailSheet extends StatelessWidget {
                   ? Icons.check_circle_outline
                   : Icons.chat_bubble_outline),
               label: Text(product.isSold
-                  ? 'Anúncio vendido'
+                  ? product.isBuying
+                      ? 'Procura encerrada'
+                      : 'Anúncio vendido'
                   : 'Conversar com anunciante'),
               style: FilledButton.styleFrom(
                   backgroundColor: _coral,
@@ -4190,6 +4228,7 @@ class _AddProductSheetState extends State<AddProductSheet> {
   bool _picking = false;
   bool _priceNegotiable = false;
   bool _isFree = false;
+  bool _isBuying = false;
   bool _saving = false;
 
   @override
@@ -4203,8 +4242,9 @@ class _AddProductSheetState extends State<AddProductSheet> {
         ? ''
         : _formatBrazilianReal(product.price);
     _category = product.category;
-    _priceNegotiable = product.priceNegotiable;
     _isFree = product.isFree;
+    _isBuying = product.isBuying;
+    _priceNegotiable = product.isBuying ? false : product.priceNegotiable;
     _videoMode = product.videoUrl.isNotEmpty;
     if (product.imageBase64.isNotEmpty) {
       _photos.add(ProductPhoto(product.imageBase64,
@@ -4402,6 +4442,7 @@ class _AddProductSheetState extends State<AddProductSheet> {
         'price': _isFree || negotiable ? 0 : (price ?? 0),
         'priceNegotiable': negotiable,
         'isFree': _isFree,
+        'listingType': _isBuying ? 'buy' : 'sell',
         // Cidades antigas, fora da lista de MG, são mantidas como estavam.
         'city': municipiosMg.contains(_city) ? '$_city, MG' : (_city ?? ''),
         'ownerId': ownerId,
@@ -4434,15 +4475,19 @@ class _AddProductSheetState extends State<AddProductSheet> {
             'products/$id/${entry.key}': entry.value,
           ...extraPhotos,
         });
-        if (widget.adminMode) {
-          // A notificação já enviada também passa a mostrar o nome certo.
-          try {
-            final notice = database.child('notifications/$id');
-            if ((await notice.get()).exists) {
-              await notice.update({'ownerId': ownerId, 'ownerName': ownerName});
-            }
-          } catch (_) {}
-        }
+        // Mantém a notificação sincronizada se dados ou tipo mudarem na edição.
+        try {
+          final notice = database.child('notifications/$id');
+          if ((await notice.get()).exists) {
+            await notice.update({
+              'ownerId': ownerId,
+              'ownerName': ownerName,
+              'productTitle': productData['title'],
+              'isFree': _isFree,
+              'listingType': _isBuying ? 'buy' : 'sell',
+            });
+          }
+        } catch (_) {}
       } else {
         await database.update({
           'products/$id': {
@@ -4458,7 +4503,8 @@ class _AddProductSheetState extends State<AddProductSheet> {
             ownerId: ownerId,
             ownerName: ownerName,
             title: '${productData['title']}',
-            isFree: _isFree);
+            isFree: _isFree,
+            isBuying: _isBuying);
       }
       if (oldVideoPath.isNotEmpty && oldVideoPath != videoPath) {
         try {
@@ -4517,6 +4563,30 @@ class _AddProductSheetState extends State<AddProductSheet> {
                   phone: _targetPhone, name: _targetName, enabled: !_saving),
               const SizedBox(height: 12),
             ],
+            SegmentedButton<bool>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(
+                    value: false,
+                    icon: Icon(Icons.sell_outlined),
+                    label: Text('Vendendo')),
+                ButtonSegment(
+                    value: true,
+                    icon: Icon(Icons.shopping_cart_outlined),
+                    label: Text('Comprando')),
+              ],
+              selected: {_isBuying},
+              onSelectionChanged: _saving
+                  ? null
+                  : (selection) => setState(() {
+                        _isBuying = selection.first;
+                        if (_isBuying) {
+                          _isFree = false;
+                          _priceNegotiable = false;
+                        }
+                      }),
+            ),
+            const SizedBox(height: 12),
             Wrap(spacing: 8, children: [
               ChoiceChip(
                 label: const Text('Carrossel de imagens'),
@@ -4591,7 +4661,7 @@ class _AddProductSheetState extends State<AddProductSheet> {
             TextField(
                 controller: _title,
                 decoration: const InputDecoration(
-                    labelText: 'O que você está desapegando?')),
+                    labelText: 'O que você está anunciando?')),
             const SizedBox(height: 12),
             TextField(
                 controller: _description,
@@ -4621,29 +4691,32 @@ class _AddProductSheetState extends State<AddProductSheet> {
                         }
                       }),
             ),
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              value: _isFree,
-              title: const Text('Produto grátis'),
-              controlAffinity: ListTileControlAffinity.leading,
-              onChanged: _saving
-                  ? null
-                  : (value) => setState(() {
-                        _isFree = value ?? false;
-                        if (_isFree) {
-                          _priceNegotiable = false;
-                          _price.clear();
-                        }
-                      }),
-            ),
+            if (!_isBuying)
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                value: _isFree,
+                title: const Text('Produto grátis'),
+                controlAffinity: ListTileControlAffinity.leading,
+                onChanged: _saving
+                    ? null
+                    : (value) => setState(() {
+                          _isFree = value ?? false;
+                          if (_isFree) {
+                            _priceNegotiable = false;
+                            _price.clear();
+                          }
+                        }),
+              ),
             if (!_priceNegotiable && !_isFree)
               TextField(
                   controller: _price,
                   keyboardType:
                       const TextInputType.numberWithOptions(decimal: true),
                   inputFormatters: [BrazilianRealInputFormatter()],
-                  decoration: const InputDecoration(
-                      labelText: 'Preço (opcional)',
+                  decoration: InputDecoration(
+                      labelText: _isBuying
+                          ? 'Quanto você pretende pagar? (opcional)'
+                          : 'Preço (opcional)',
                       prefixText: 'R\$ ',
                       helperText:
                           'Digite reais e centavos (2690 = R\$ 26,90)')),
