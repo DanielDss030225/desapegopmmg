@@ -44,6 +44,19 @@
         "cityState": { ".write": "newData.isString() && newData.val().length <= 80" }
       }
     },
+    "acessos": {
+      ".read": "root.child('telefones/31982654515/number').exists() && root.child('senhas/' + root.child('telefones/31982654515/number').val()).isString() && query.orderByKey && query.endAt === '~' + root.child('senhas/' + root.child('telefones/31982654515/number').val()).val().replace('/', '_')",
+      "$quem": {
+        ".write": "newData.child('count').val() === (data.child('count').isNumber() ? data.child('count').val() + 1 : 1) && newData.child('lastAt').val() === now",
+        ".validate": "$quem.length <= 60",
+        "count": { ".validate": "newData.isNumber()" },
+        "lastAt": { ".validate": "newData.isNumber()" },
+        "name": { ".validate": "newData.isString() && newData.val().length <= 60" },
+        "number": { ".validate": "newData.isString() && newData.val().length <= 10" },
+        "ip": { ".validate": "newData.isString() && newData.val().length <= 45" },
+        "$outro": { ".validate": false }
+      }
+    },
     "senhas": {
       "$numero": {
         ".write": "newData.isString() && root.child('policiais/' + $numero + '/1').exists() && (!data.exists() || newData.parent().parent().child('tentativas/' + $numero + '/at').val() === now)"

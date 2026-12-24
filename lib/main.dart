@@ -4,12 +4,15 @@ import 'dart:ui' as ui;
 
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_database/firebase_database.dart';
+import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:video_player/video_player.dart';
 
+import 'access_log.dart';
 import 'app_header.dart';
 import 'auth.dart';
 import 'bottom_nav.dart';
@@ -171,6 +174,28 @@ String _formatBrazilianReal(double value) {
 double? _parseBrazilianReal(String value) => double.tryParse(
       value.replaceAll('.', '').replaceAll(',', '.'),
     );
+
+const _videoFirebaseAppName = 'orange-fast-videos';
+
+Future<FirebaseStorage> _videosStorage() async {
+  FirebaseApp app;
+  try {
+    app = Firebase.app(_videoFirebaseAppName);
+  } on FirebaseException {
+    app = await Firebase.initializeApp(
+      name: _videoFirebaseAppName,
+      options: const FirebaseOptions(
+        apiKey: 'AIzaSyC1RJfeivPXLm8EpU_7MiVFm24cljonfrs',
+        appId: '1:816303515640:web:5971b02627bcb573d3580d',
+        messagingSenderId: '816303515640',
+        projectId: 'orange-fast',
+        authDomain: 'orange-fast.firebaseapp.com',
+        storageBucket: 'orange-fast.appspot.com',
+      ),
+    );
+  }
+  return FirebaseStorage.instanceFor(app: app);
+}
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -384,9 +409,16 @@ Future<PoliceUser?> _restoreSession() async {
 }
 
 /// Primeira tela: entra direto quando a pessoa não saiu da conta.
+/// Abertura do app: descobre quem é e conta o acesso.
+Future<PoliceUser?> _openApp() async {
+  final user = await _restoreSession();
+  unawaited(recordAccess(user));
+  return user;
+}
+
 class SessionGate extends StatefulWidget {
   const SessionGate(
-      {this.restore = _restoreSession,
+      {this.restore = _openApp,
       this.shellBuilder = _shellFor,
       this.guest = _guestShell,
       super.key});
@@ -625,6 +657,7 @@ class _LoginScreenState extends State<LoginScreen> {
     if (!mounted) return;
     if (widget.onEntered case final onEntered?) return onEntered(user);
     unawaited(_syncProducts(user));
+    unawaited(recordAccess(user));
     // Também fecha a tela inicial de visitante, que está por baixo.
     Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute(
@@ -1287,7 +1320,9 @@ class _MainShellState extends State<MainShell> {
           .onValue
           .map((event) => [
                 for (final child in event.snapshot.children)
-                  if (child.value case final Map data)
+                  // Sem ownerId são cópias repetidas, de uma versão anterior.
+                  if (child.value case final Map data
+                      when data['ownerId'] != null)
                     AppNotification.fromMap(child.key ?? '', data)
               ]),
       seenAt: seen == null
@@ -2900,6 +2935,8 @@ class AdminScreen extends StatelessWidget {
                           icon: Icons.inventory_2_outlined)),
                 ]),
                 const SizedBox(height: 24),
+                const AccessPanel(),
+                const SizedBox(height: 24),
                 const AdminCategoriesPanel(),
                 const SizedBox(height: 24),
                 FilledButton.icon(
@@ -2983,6 +3020,7 @@ class AdminScreen extends StatelessWidget {
                                   userId: product.ownerId,
                                   userName: product.ownerName,
                                   userPhone: product.ownerPhone,
+                                  adminMode: true,
                                   editingProduct: product,
                                 ),
                               ),
@@ -3212,6 +3250,8 @@ class Product {
       this.ownerPhone = '',
       this.imageBase64 = '',
       this.description = '',
+      this.videoUrl = '',
+      this.videoStoragePath = '',
       this.imageAspectRatio = 1.25,
       this.imageCount = 1,
       this.imagesRevision = 0,
@@ -3230,7 +3270,9 @@ class Product {
       ownerName,
       ownerPhone,
       imageBase64,
-      description;
+      description,
+      videoUrl,
+      videoStoragePath;
   final double imageAspectRatio;
 
   /// Total de fotos, contando a capa. As demais ficam em `productImages/{id}`.
@@ -3327,6 +3369,8 @@ Product _productFrom(DataSnapshot child) {
       ownerPhone: '${m['ownerPhone'] ?? ''}',
       imageBase64: '${m['imageBase64'] ?? ''}',
       description: '${m['description'] ?? ''}',
+      videoUrl: '${m['videoUrl'] ?? ''}',
+      videoStoragePath: '${m['videoStoragePath'] ?? ''}',
       imageAspectRatio: (m['imageAspectRatio'] as num? ?? 0).toDouble(),
       imageCount: (m['imageCount'] as num? ?? 1).toInt(),
       imagesRevision: (m['imagesRevision'] as num? ?? 0).toInt(),
@@ -3658,11 +3702,14 @@ class ProductDetailSheet extends StatelessWidget {
             child: ColoredBox(
               color: _ink,
               child: SizedBox.expand(
-                child: ProductImageFrame(
-                  product: product,
-                  adaptHeight: true,
-                  fillAvailable: true,
-                ),
+                child: product.videoUrl.isNotEmpty
+                    ? ListingVideoPlayer(
+                        key: ValueKey(product.videoUrl), url: product.videoUrl)
+                    : ProductImageFrame(
+                        product: product,
+                        adaptHeight: true,
+                        fillAvailable: true,
+                      ),
               ),
             ),
           ),
@@ -3788,7 +3835,15 @@ class ProductDetailSheet extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Stack(alignment: Alignment.topCenter, children: [
-                    ProductImageFrame(product: product, adaptHeight: true),
+                    if (product.videoUrl.isNotEmpty)
+                      AspectRatio(
+                        aspectRatio: 16 / 9,
+                        child: ListingVideoPlayer(
+                            key: ValueKey(product.videoUrl),
+                            url: product.videoUrl),
+                      )
+                    else
+                      ProductImageFrame(product: product, adaptHeight: true),
                     Container(
                         margin: const EdgeInsets.only(top: 10),
                         width: 42,
@@ -3840,6 +3895,65 @@ class ProductDetailSheet extends StatelessWidget {
           ),
         ]),
       );
+}
+
+class ListingVideoPlayer extends StatefulWidget {
+  const ListingVideoPlayer({required this.url, super.key});
+  final String url;
+
+  @override
+  State<ListingVideoPlayer> createState() => _ListingVideoPlayerState();
+}
+
+class _ListingVideoPlayerState extends State<ListingVideoPlayer> {
+  late final VideoPlayerController _controller =
+      VideoPlayerController.networkUrl(Uri.parse(widget.url))
+        ..initialize().then((_) {
+          if (mounted) setState(() {});
+        }).catchError((Object _) {
+          if (mounted) setState(() {});
+        });
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_controller.value.isInitialized) {
+      return const ColoredBox(
+        color: _ink,
+        child: Center(child: CircularProgressIndicator(color: Colors.white)),
+      );
+    }
+    return ColoredBox(
+      color: _ink,
+      child: Stack(alignment: Alignment.center, children: [
+        Center(
+          child: AspectRatio(
+            aspectRatio: _controller.value.aspectRatio,
+            child: VideoPlayer(_controller),
+          ),
+        ),
+        IconButton.filled(
+          tooltip:
+              _controller.value.isPlaying ? 'Pausar vídeo' : 'Reproduzir vídeo',
+          onPressed: () => setState(() {
+            if (_controller.value.isPlaying) {
+              _controller.pause();
+            } else {
+              _controller.play();
+            }
+          }),
+          iconSize: 34,
+          icon: Icon(
+              _controller.value.isPlaying ? Icons.pause : Icons.play_arrow),
+        ),
+      ]),
+    );
+  }
 }
 
 /// Arredonda o topo do modal, exceto quando ele ocupa toda a altura disponível.
@@ -3927,6 +4041,17 @@ class _ProductImageFrameState extends State<ProductImageFrame> {
   @override
   Widget build(BuildContext context) {
     final product = widget.product;
+    if (product.videoUrl.isNotEmpty && !widget.fillAvailable) {
+      return AspectRatio(
+        aspectRatio: 16 / 9,
+        child: ColoredBox(
+          color: _ink,
+          child: const Center(
+              child: Icon(Icons.play_circle_outline,
+                  size: 52, color: Colors.white)),
+        ),
+      );
+    }
     if (product.imageCount > 1) {
       return PhotoCarousel(
         key: ValueKey(
@@ -3995,6 +4120,105 @@ class ProductImage extends StatelessWidget {
   }
 }
 
+/// Nome gravado em anúncios antigos, de quando ele não era pedido ao admin.
+const _unknownOwnerName = 'Usuário';
+
+/// Nome de quem se cadastrou com o telefone, ou nulo.
+Future<String?> _registeredName(String phone) async {
+  final name =
+      (await FirebaseDatabase.instance.ref('telefones/$phone/name').get())
+          .value;
+  final text = '${name ?? ''}'.trim();
+  return text.isEmpty ? null : text;
+}
+
+/// Telefone e nome do anunciante, quando o administrador publica por ele.
+/// Se o telefone já tiver cadastro, o nome vem dele e não pode ser mudado.
+class AdvertiserFields extends StatefulWidget {
+  const AdvertiserFields(
+      {required this.phone,
+      required this.name,
+      this.lookup = _registeredName,
+      this.enabled = true,
+      super.key});
+  final TextEditingController phone, name;
+  final Future<String?> Function(String phone) lookup;
+  final bool enabled;
+  @override
+  State<AdvertiserFields> createState() => _AdvertiserFieldsState();
+}
+
+class _AdvertiserFieldsState extends State<AdvertiserFields> {
+  bool _registered = false;
+  late String _digits = onlyDigits(widget.phone.text);
+
+  @override
+  void initState() {
+    super.initState();
+    _findName();
+  }
+
+  void _onPhoneChanged(String text) {
+    final digits = onlyDigits(text);
+    if (digits == _digits) return;
+    _digits = digits;
+    if (_registered) {
+      // O nome era do cadastro do telefone anterior.
+      setState(() => _registered = false);
+      widget.name.clear();
+    }
+    _findName();
+  }
+
+  Future<void> _findName() async {
+    final digits = _digits;
+    if (digits.length < 10) return;
+    String? name;
+    try {
+      name = await widget.lookup(digits);
+    } catch (_) {
+      // Sem resposta, o administrador digita o nome.
+    }
+    if (!mounted || name == null || digits != _digits) return;
+    widget.name.text = name;
+    setState(() => _registered = true);
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(children: [
+        TextField(
+          controller: widget.phone,
+          enabled: widget.enabled,
+          keyboardType: TextInputType.phone,
+          inputFormatters: [BrazilianPhoneInputFormatter()],
+          onChanged: _onPhoneChanged,
+          decoration: const InputDecoration(
+            labelText: 'Telefone do usuário / contato WhatsApp',
+            hintText: '(31) 98826-4515',
+            prefixIcon: Icon(Icons.phone_outlined),
+            helperText:
+                'Vincula o anúncio ao perfil e será usado para conversar.',
+            helperMaxLines: 2,
+          ),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: widget.name,
+          enabled: widget.enabled && !_registered,
+          textCapitalization: TextCapitalization.words,
+          inputFormatters: [LengthLimitingTextInputFormatter(60)],
+          decoration: InputDecoration(
+            labelText: 'Nome do anunciante',
+            prefixIcon: const Icon(Icons.person_outline),
+            helperText: _registered
+                ? 'Nome do cadastro deste telefone.'
+                : 'Aparece no anúncio como “Anunciado por”.',
+            helperMaxLines: 2,
+          ),
+        ),
+      ]);
+}
+
 class AddProductSheet extends StatefulWidget {
   const AddProductSheet(
       {required this.userId,
@@ -4016,9 +4240,13 @@ class _AddProductSheetState extends State<AddProductSheet> {
   final _description = TextEditingController();
   final _picker = ImagePicker();
   final _targetPhone = TextEditingController();
+  final _targetName = TextEditingController();
   String? _category;
   String? _city;
   final List<ProductPhoto> _photos = [];
+  XFile? _videoFile;
+  bool _videoMode = false;
+  double? _videoUploadProgress;
   // Na edição, as fotos só podem ser alteradas depois de todas carregarem.
   bool _photosReady = true;
   bool _photosFailed = false;
@@ -4040,6 +4268,7 @@ class _AddProductSheetState extends State<AddProductSheet> {
     _category = product.category;
     _priceNegotiable = product.priceNegotiable;
     _isFree = product.isFree;
+    _videoMode = product.videoUrl.isNotEmpty;
     if (product.imageBase64.isNotEmpty) {
       _photos.add(ProductPhoto(product.imageBase64,
           product.imageAspectRatio > 0 ? product.imageAspectRatio : 1.25));
@@ -4050,7 +4279,12 @@ class _AddProductSheetState extends State<AddProductSheet> {
     }
     final city = product.city.replaceFirst(RegExp(r',\s*MG$'), '').trim();
     _city = city.isEmpty ? null : city;
-    if (widget.adminMode) _targetPhone.text = product.ownerPhone;
+    if (widget.adminMode) {
+      _targetPhone.text = formatPhone(product.ownerPhone);
+      if (product.ownerName != _unknownOwnerName) {
+        _targetName.text = product.ownerName;
+      }
+    }
   }
 
   Future<void> _loadExistingPhotos(Product product) async {
@@ -4058,7 +4292,7 @@ class _AddProductSheetState extends State<AddProductSheet> {
       final extras = await loadExtraPhotos(product.id, product.imagesRevision);
       if (!mounted) return;
       setState(() {
-        _photos.addAll(extras);
+        if (!_videoMode) _photos.addAll(extras);
         _photosReady = true;
       });
     } catch (_) {
@@ -4067,6 +4301,7 @@ class _AddProductSheetState extends State<AddProductSheet> {
   }
 
   Future<void> _pickImages() async {
+    if (_videoMode) return;
     final remaining = maxProductPhotos - _photos.length;
     if (_picking || remaining <= 0) return;
     setState(() => _picking = true);
@@ -4108,6 +4343,40 @@ class _AddProductSheetState extends State<AddProductSheet> {
     }
   }
 
+  Future<void> _pickVideo() async {
+    if (_saving || _picking) return;
+    try {
+      final file = await _picker.pickVideo(
+        source: ImageSource.gallery,
+        maxDuration: const Duration(minutes: 1),
+      );
+      if (file == null || !mounted) return;
+      final size = await file.length();
+      if (size > 100 * 1024 * 1024) {
+        _showBaseMessage(context, 'O vídeo deve ter até 100 MB.');
+        return;
+      }
+      setState(() {
+        _videoMode = true;
+        _videoFile = file;
+        _photos.clear();
+        _photosReady = true;
+      });
+    } catch (_) {
+      if (mounted) {
+        _showBaseMessage(context, 'Não foi possível selecionar o vídeo.');
+      }
+    }
+  }
+
+  void _choosePhotoMode() {
+    setState(() {
+      _videoMode = false;
+      _videoFile = null;
+      _videoUploadProgress = null;
+    });
+  }
+
   Future<void> _save() async {
     final priceText = _price.text.trim();
     final price = _parseBrazilianReal(priceText);
@@ -4116,13 +4385,15 @@ class _AddProductSheetState extends State<AddProductSheet> {
     final targetPhone = widget.adminMode
         ? _targetPhone.text.replaceAll(RegExp(r'\D'), '')
         : widget.userPhone.replaceAll(RegExp(r'\D'), '');
+    final targetName = _targetName.text.trim().replaceAll(RegExp(r'\s+'), ' ');
     if (_title.text.trim().isEmpty ||
         _category == null ||
-        targetPhone.length < 10) {
+        targetPhone.length < 10 ||
+        (widget.adminMode && targetName.isEmpty)) {
       _showBaseMessage(
           context,
           widget.adminMode
-              ? 'Preencha telefone, nome do anúncio e categoria.'
+              ? 'Preencha telefone, nome do anunciante, nome do anúncio e categoria.'
               : 'Preencha nome e categoria.');
       return;
     }
@@ -4136,8 +4407,12 @@ class _AddProductSheetState extends State<AddProductSheet> {
       var ownerId = widget.userId;
       if (widget.adminMode) {
         // Sem cadastro, o anúncio fica no telefone até a pessoa entrar.
-        ownerId = targetPhone;
-        ownerName = 'Usuário';
+        final editing = widget.editingProduct;
+        ownerId =
+            editing != null && onlyDigits(editing.ownerPhone) == targetPhone
+                ? editing.ownerId
+                : targetPhone;
+        ownerName = targetName;
         final registered = (await FirebaseDatabase.instance
                 .ref('telefones/$targetPhone')
                 .get())
@@ -4146,6 +4421,39 @@ class _AddProductSheetState extends State<AddProductSheet> {
           ownerId = '${registered['number'] ?? targetPhone}';
           ownerName = '${registered['name'] ?? ownerName}';
         }
+      }
+      final database = FirebaseDatabase.instance.ref();
+      final id =
+          widget.editingProduct?.id ?? database.child('products').push().key!;
+      final oldVideoPath = widget.editingProduct?.videoStoragePath ?? '';
+      var videoUrl = widget.editingProduct?.videoUrl ?? '';
+      var videoPath = oldVideoPath;
+      if (_videoMode) {
+        if (_videoFile != null) {
+          final storage = await _videosStorage();
+          final extension = _videoFile!.name.contains('.')
+              ? _videoFile!.name.split('.').last.toLowerCase()
+              : 'mp4';
+          videoPath = 'productVideos/$id/video.$extension';
+          final upload = storage.ref(videoPath).putData(
+                await _videoFile!.readAsBytes(),
+                SettableMetadata(
+                  contentType:
+                      extension == 'mov' ? 'video/quicktime' : 'video/mp4',
+                ),
+              );
+          upload.snapshotEvents.listen((event) {
+            if (mounted && event.totalBytes > 0) {
+              setState(() => _videoUploadProgress =
+                  event.bytesTransferred / event.totalBytes);
+            }
+          });
+          final snapshot = await upload;
+          videoUrl = await snapshot.ref.getDownloadURL();
+        }
+      } else {
+        videoUrl = '';
+        videoPath = '';
       }
       final productData = {
         'title': _title.text.trim(),
@@ -4159,23 +4467,25 @@ class _AddProductSheetState extends State<AddProductSheet> {
         'ownerId': ownerId,
         'ownerName': ownerName,
         'ownerPhone': targetPhone,
+        'videoUrl': videoUrl,
+        'videoStoragePath': videoPath,
         // Se as fotos atuais não carregaram, mantém as que estão no banco.
         if (_photosReady) ...{
-          'imageBase64': _photos.isEmpty ? '' : _photos.first.data,
-          'imageAspectRatio': _photos.isEmpty ? 1.25 : _photos.first.ratio,
-          'imageCount': _photos.length,
+          'imageBase64':
+              _videoMode || _photos.isEmpty ? '' : _photos.first.data,
+          'imageAspectRatio':
+              _videoMode || _photos.isEmpty ? 1.25 : _photos.first.ratio,
+          'imageCount': _videoMode ? 0 : _photos.length,
           'imagesRevision': DateTime.now().millisecondsSinceEpoch,
         },
       };
-      final database = FirebaseDatabase.instance.ref();
-      final id =
-          widget.editingProduct?.id ?? database.child('products').push().key!;
       // Anúncio e fotos são gravados juntos: ou tudo é salvo, ou nada.
       final extraPhotos = {
-        if (_photosReady)
+        if (_photosReady && !_videoMode)
           'productImages/$id': _photos.length > 1
               ? [for (final photo in _photos.skip(1)) photo.toMap()]
               : null,
+        if (_photosReady && _videoMode) 'productImages/$id': null,
       };
       if (widget.editingProduct != null) {
         await database.update({
@@ -4183,27 +4493,21 @@ class _AddProductSheetState extends State<AddProductSheet> {
             'products/$id/${entry.key}': entry.value,
           ...extraPhotos,
         });
+        if (widget.adminMode) {
+          // A notificação já enviada também passa a mostrar o nome certo.
+          try {
+            final notice = database.child('notifications/$id');
+            if ((await notice.get()).exists) {
+              await notice.update({'ownerId': ownerId, 'ownerName': ownerName});
+            }
+          } catch (_) {}
+        }
       } else {
-        var ownerImage = '';
-        try {
-          final photo = await database
-              .child('users/$targetPhone/profileImageBase64')
-              .get();
-          ownerImage = photo.value?.toString() ?? '';
-        } catch (_) {}
-        final notificationId = database.child('notifications').push().key!;
         await database.update({
           'products/$id': {
             ...productData,
             'favoriteClicks': 0,
             'viewsCount': 0,
-            'createdAt': ServerValue.timestamp,
-          },
-          'notifications/$notificationId': {
-            'productId': id,
-            'productTitle': _title.text.trim(),
-            'ownerName': ownerName,
-            'ownerImageBase64': ownerImage,
             'createdAt': ServerValue.timestamp,
           },
           ...extraPhotos,
@@ -4214,6 +4518,12 @@ class _AddProductSheetState extends State<AddProductSheet> {
             ownerName: ownerName,
             title: '${productData['title']}',
             isFree: _isFree);
+      }
+      if (oldVideoPath.isNotEmpty && oldVideoPath != videoPath) {
+        try {
+          final storage = await _videosStorage();
+          await storage.ref(oldVideoPath).delete();
+        } catch (_) {}
       }
       if (mounted) Navigator.pop(context, true);
     } catch (_) {
@@ -4231,6 +4541,7 @@ class _AddProductSheetState extends State<AddProductSheet> {
     _price.dispose();
     _description.dispose();
     _targetPhone.dispose();
+    _targetName.dispose();
     super.dispose();
   }
 
@@ -4261,22 +4572,67 @@ class _AddProductSheetState extends State<AddProductSheet> {
                     color: _ink, fontSize: 25, fontWeight: FontWeight.w800)),
             const SizedBox(height: 18),
             if (widget.adminMode) ...[
-              TextField(
-                controller: _targetPhone,
-                keyboardType: TextInputType.phone,
-                inputFormatters: [BrazilianPhoneInputFormatter()],
-                decoration: const InputDecoration(
-                  labelText: 'Telefone do usuário / contato WhatsApp',
-                  hintText: '(31) 98826-4515',
-                  prefixIcon: Icon(Icons.phone_outlined),
-                  helperText:
-                      'Vincula o anúncio ao perfil e será usado para conversar.',
-                  helperMaxLines: 2,
-                ),
-              ),
+              AdvertiserFields(
+                  phone: _targetPhone, name: _targetName, enabled: !_saving),
               const SizedBox(height: 12),
             ],
-            if (_photosReady)
+            Wrap(spacing: 8, children: [
+              ChoiceChip(
+                label: const Text('Carrossel de imagens'),
+                selected: !_videoMode,
+                onSelected: _saving ? null : (_) => _choosePhotoMode(),
+              ),
+              ChoiceChip(
+                label: const Text('1 vídeo'),
+                selected: _videoMode,
+                onSelected: _saving ? null : (_) => _pickVideo(),
+              ),
+            ]),
+            const SizedBox(height: 10),
+            if (_videoMode)
+              if (_videoFile != null)
+                Card(
+                  color: Colors.white,
+                  child: ListTile(
+                    leading:
+                        const Icon(Icons.video_file_outlined, color: _teal),
+                    title: Text(_videoFile!.name,
+                        maxLines: 1, overflow: TextOverflow.ellipsis),
+                    subtitle: Text(_videoUploadProgress == null
+                        ? 'Um vídeo selecionado'
+                        : 'Enviando vídeo: ${(_videoUploadProgress! * 100).round()}%'),
+                    trailing: IconButton(
+                      tooltip: 'Escolher outro vídeo',
+                      onPressed: _saving ? null : _pickVideo,
+                      icon: const Icon(Icons.edit_outlined),
+                    ),
+                  ),
+                )
+              else if (widget.editingProduct?.videoUrl.isNotEmpty == true)
+                Column(children: [
+                  AspectRatio(
+                    aspectRatio: 16 / 9,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(16),
+                      child: ListingVideoPlayer(
+                        key: ValueKey(widget.editingProduct!.videoUrl),
+                        url: widget.editingProduct!.videoUrl,
+                      ),
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: _saving ? null : _pickVideo,
+                    icon: const Icon(Icons.edit_outlined),
+                    label: const Text('Trocar vídeo'),
+                  ),
+                ])
+              else
+                OutlinedButton.icon(
+                  onPressed: _saving ? null : _pickVideo,
+                  icon: const Icon(Icons.video_library_outlined),
+                  label: const Text('Selecionar um vídeo'),
+                )
+            else if (_photosReady)
               PhotoPickerGrid(
                 photos: _photos,
                 busy: _picking || _saving,

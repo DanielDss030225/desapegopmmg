@@ -10,13 +10,16 @@ dependencies:
   flutter:
     sdk: flutter
   cupertino_icons: ^1.0.8
-  firebase_core: ^3.13.0
-  firebase_database: ^11.3.5
+  firebase_core: ^4.11.0
+  firebase_database: ^12.4.4
+  firebase_storage: ^13.4.3
   image_picker: ^1.1.2
+  video_player: ^2.11.1
   url_launcher: ^6.3.1
   font_awesome_flutter: ^11.0.0
   shared_preferences: ^2.5.6
   crypto: ^3.0.8
+  http: ^1.7.0
 dev_dependencies:
   flutter_test:
     sdk: flutter

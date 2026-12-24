@@ -2,7 +2,11 @@
 
 Aplicativo Flutter com catálogo filtrável, favoritos, perfil com anúncios do usuário e cadastro pelo telefone e número de polícia. O catálogo busca os anúncios de 6 em 6 conforme a rolagem (o índice `createdAt` nas regras evita que o banco envie todos de uma vez) e mostra apenas anúncios do Realtime Database; não há produtos de demonstração. Os cards e a imagem no detalhe mantêm a proporção da foto enviada. Cada anúncio abre em um bottom sheet com informações e botão para conversar pelo WhatsApp.
 
-Categorias são registros em `categories/{id}` com `name` e `iconKey`. O administrador cadastra nome e escolhe um ícone no painel; essas categorias aparecem como botões arredondados no catálogo e como opções ao publicar um produto. O preço pode ser informado em reais, marcado como **A combinar** ou como **Grátis**. O cabeçalho fixo tem o nome do sistema, que recarrega a tela inicial (assim como o botão Catálogo, quando já se está nele), e uma lupa que abre a pesquisa. A seção **Meus favoritos** lista os anúncios salvos pelo usuário. Fotos de anúncios e de perfil são codificadas em Base64 no Realtime Database. Cada anúncio aceita até 6 fotos: a capa fica em `products/{id}/imageBase64` e as demais em `productImages/{id}`, baixadas só quando alguém desliza o carrossel ou abre o anúncio. Os produtos guardam `favoriteClicks` e `viewsCount`; o primeiro aumenta a cada toque no botão de favorito e o segundo quando alguém abre o detalhe. Os cards usam a proporção real da foto, inclusive em anúncios antigos sem a proporção gravada.
+Categorias são registros em `categories/{id}` com `name` e `iconKey`. O administrador cadastra nome e escolhe um ícone no painel; essas categorias aparecem como botões arredondados no catálogo e como opções ao publicar um produto. O preço pode ser informado em reais, marcado como **A combinar** ou como **Grátis**. O cabeçalho fixo tem o nome do sistema, que recarrega a tela inicial (assim como o botão Catálogo, quando já se está nele), e uma lupa que abre a pesquisa. A seção **Meus favoritos** lista os anúncios salvos pelo usuário. Um anúncio aceita um carrossel de até 6 fotos em Base64 no Realtime Database ou um vídeo de até 1 minuto e 100 MB no Firebase Storage do projeto `orange-fast`. O banco principal guarda o endereço do vídeo, nunca os bytes. Os produtos guardam `favoriteClicks` e `viewsCount`; o primeiro aumenta a cada toque no botão de favorito e o segundo quando alguém abre o detalhe.
+
+## Registro de acessos
+
+Cada abertura do app, e cada entrada com senha, soma 1 em `acessos/m_{numero}` (militar, com nome e número) ou em `acessos/v_{ip}` (visitante). O IP público vem do serviço `api.ipify.org`. O administrador vê o total e a lista em **Área administrativa → Acessos ao sistema**, digitando a própria senha: a regra do banco só libera a leitura para uma consulta que leve a senha embaralhada dele. Um IP pode ser dividido por várias pessoas (mesmo Wi-Fi ou operadora) e mudar com o tempo, então a contagem de visitantes é aproximada.
 
 ## Visitantes
 
@@ -18,7 +22,7 @@ Em **Editar dados**, no perfil, a pessoa altera nome, telefone, unidade e senha,
 
 O nó antigo `users/{telefone}` só é lido no primeiro acesso, para aproveitar foto e favoritos. Os anúncios ligados ao telefone passam para o número de polícia. Ao atualizar a lista `policiais`, inclua ou edite registros: importar um JSON por cima do nó apaga os cadastros feitos pelo app.
 
-O perfil com telefone `31982654515` vê o botão **Área administrativa**. O painel mostra usuários e anúncios, permite remover anúncios, gerenciar categorias e publicar um produto associado ao telefone informado. Se o telefone já tiver cadastro, o anúncio vai para o número de polícia dele; se não, fica ligado ao telefone e passa para o perfil quando a pessoa entrar. Esse bloqueio de administrador é feito só no app; o banco não consegue conferi-lo.
+O perfil com telefone `31982654515` vê o botão **Área administrativa**. O painel mostra usuários e anúncios, permite remover anúncios, gerenciar categorias e publicar um produto associado ao telefone e ao nome do anunciante informados (se o telefone já tiver cadastro, vale o nome dele). Se o telefone já tiver cadastro, o anúncio vai para o número de polícia dele; se não, fica ligado ao telefone e passa para o perfil quando a pessoa entrar. Esse bloqueio de administrador é feito só no app; o banco não consegue conferi-lo.
 
 Na lista **Meus anúncios**, o usuário pode editar os dados do próprio anúncio. O painel admin também permite editar os anúncios publicados.
 
@@ -39,6 +43,8 @@ A entrada não comprova que o telefone ou o número de polícia são de quem faz
 3. Para liberar uma nova senha a quem esqueceu, apague `senhas/{numero}` e `policiais/{numero}/passwordSet`. Na próxima entrada, o app pede para criar outra.
 
 4. Para Android/iOS, registre os aplicativos nativos no Firebase e configure `google-services.json` / `GoogleService-Info.plist` e os identificadores nativos.
+
+5. Ative o Firebase Storage no projeto `orange-fast` e configure as regras do bucket para permitir leitura dos vídeos e envio de arquivos de vídeo de até 100 MB. A conta própria do app não é uma credencial do Firebase Storage, portanto as regras do Storage precisam ser revisadas no Console antes de liberar o envio em produção.
 
 ## Rodar na Web
 

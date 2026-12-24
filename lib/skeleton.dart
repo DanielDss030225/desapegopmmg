@@ -82,7 +82,11 @@ class _SkeletonBoxState extends State<SkeletonBox>
 
 /// Imagem em base64 que mostra um skeleton até ser decodificada.
 class Base64Image extends StatefulWidget {
-  const Base64Image({required this.data, required this.fallback, this.fit = BoxFit.cover, super.key});
+  const Base64Image(
+      {required this.data,
+      required this.fallback,
+      this.fit = BoxFit.cover,
+      super.key});
   final String data;
   final Widget fallback;
   final BoxFit fit;
@@ -122,7 +126,11 @@ class _Base64ImageState extends State<Base64Image> {
 
 /// Foto já em memória, com skeleton até ser decodificada.
 class MemoryPhoto extends StatelessWidget {
-  const MemoryPhoto({required this.bytes, required this.fallback, this.fit = BoxFit.cover, super.key});
+  const MemoryPhoto(
+      {required this.bytes,
+      required this.fallback,
+      this.fit = BoxFit.cover,
+      super.key});
   final Uint8List? bytes;
   final Widget fallback;
   final BoxFit fit;

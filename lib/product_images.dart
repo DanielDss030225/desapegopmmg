@@ -135,7 +135,9 @@ class _PhotoCarouselState extends State<PhotoCarousel> {
   Widget _page(int index) {
     final photo = _photo(index);
     if (photo != null) {
-      return MemoryPhoto(bytes: photo.bytes, fallback: widget.fallback,
+      return MemoryPhoto(
+          bytes: photo.bytes,
+          fallback: widget.fallback,
           fit: widget.fillAvailable ? BoxFit.contain : BoxFit.cover);
     }
     if (_extras != null) return widget.fallback;
