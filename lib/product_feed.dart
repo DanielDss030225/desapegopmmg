@@ -91,8 +91,6 @@ class ProductFeed<T> extends ChangeNotifier {
 
     if (previous == null) {
       _loading = false;
-      _hasMore = entries.length >= page.limit;
-      if (last != null) _oldest = last;
     } else {
       for (final entry in previous.where((e) => !ids.contains(e.id))) {
         // Quem sai da página foi empurrado por um registro novo se for mais
@@ -109,6 +107,16 @@ class ProductFeed<T> extends ChangeNotifier {
     }
     for (final entry in entries) {
       _entries[entry.id] = entry;
+    }
+
+    // onValue can emit more than once for a query (for example, first from
+    // local state and then after synchronization). Derive pagination state
+    // from every emission of the newest page. Otherwise an incomplete first
+    // emission can leave hasMore=false forever, even after the full page
+    // arrives. Keep the cursor fixed once a later page has been requested.
+    if (_pages.isNotEmpty && identical(_pages.last, page)) {
+      _hasMore = entries.length >= page.limit;
+      _oldest = last;
     }
     notifyListeners();
   }
