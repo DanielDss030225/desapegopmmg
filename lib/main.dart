@@ -843,13 +843,13 @@ class _LoginHeroBanner extends StatelessWidget {
                   Align(
                     alignment: Alignment.topRight,
                     child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 380),
+                      constraints: const BoxConstraints(maxWidth: 440),
                       child: const _LoginOverlayCard(
                         text:
-                            'Importante: Este não é um sistema institucional!',
-                        fontSize: 20,
-                        borderRadius: 22,
-                        backgroundColor: Color(0x991E242E),
+                            'Um espaço exclusivo de compra, venda e desapego entre profissionais da segurança pública.',
+                        fontSize: 17,
+                        borderRadius: 20,
+                        backgroundColor: Color(0x881A1815),
                         padding:
                             EdgeInsets.symmetric(horizontal: 22, vertical: 15),
                       ),
@@ -858,13 +858,13 @@ class _LoginHeroBanner extends StatelessWidget {
                   Align(
                     alignment: Alignment.bottomLeft,
                     child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 440),
+                      constraints: const BoxConstraints(maxWidth: 380),
                       child: const _LoginOverlayCard(
                         text:
-                            'Um espaço exclusivo de compra, venda e desapego entre profissionais da segurança pública.',
-                        fontSize: 17,
-                        borderRadius: 20,
-                        backgroundColor: Color(0x881A1815),
+                            'Importante: Este não é um sistema institucional!',
+                        fontSize: 20,
+                        borderRadius: 22,
+                        backgroundColor: Color(0x991E242E),
                         padding:
                             EdgeInsets.symmetric(horizontal: 22, vertical: 15),
                       ),
