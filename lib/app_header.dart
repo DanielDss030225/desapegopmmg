@@ -2,12 +2,12 @@ import 'package:flutter/material.dart';
 
 import 'layout.dart';
 
-const _headerBg = Color(0xFFCAC3A9);
+const _headerBg = Color(0xFFDCE7F0);
 const _headerBarDark = Color(0xFF110C06);
 const _headerInk = Color(0xFF222019);
-const _headerActiveLine = Color(0xFF6E5E2D);
+const _headerActiveLine = Color(0xFF2D6FA8);
 const _headerSearchFill = Color(0xFFF3F0E9);
-const _headerSearchBorder = Color(0xFFB5AD91);
+const _headerSearchBorder = Color(0xFFAFC4D5);
 
 /// Cabeçalho fixo do aplicativo. No celular, uma lupa
 /// revela o campo de pesquisa; no computador, ele fica sempre visível ao lado
@@ -299,7 +299,7 @@ class _HeaderAccentStripePainter extends CustomPainter {
     // Base suave quase da mesma cor do cabeçalho na maior parte da largura.
     canvas.drawRect(
       Offset.zero & size,
-      Paint()..color = const Color(0xFFBDB59A),
+      Paint()..color = const Color(0xFFC8D8E5),
     );
     // Listras diagonais escuras na esquerda, clareando suavemente até sumir.
     const stripeWidth = 4.5;

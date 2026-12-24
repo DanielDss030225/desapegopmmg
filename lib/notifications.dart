@@ -3,7 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-const _gold = Color(0xFF7D6C38);
+const _blueAccent = Color(0xFF2D6FA8);
 const _ink = Color(0xFF151412);
 const _muted = Color(0xFF6B6556);
 
@@ -234,7 +234,7 @@ class _NotificationListState extends State<NotificationList> {
 
   Widget _message(IconData icon, String text) => Center(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Icon(icon, size: 42, color: _gold),
+          Icon(icon, size: 42, color: _blueAccent),
           const SizedBox(height: 10),
           Text(text, style: const TextStyle(color: _muted)),
         ]),
@@ -280,7 +280,7 @@ class _NotificationListState extends State<NotificationList> {
                       style: const TextStyle(color: _muted, fontSize: 12)),
                   trailing: isNew
                       ? const Icon(Icons.circle,
-                          size: 10, color: Color(0xFF7D6C38))
+                          size: 10, color: Color(0xFF2D6FA8))
                       : const Icon(Icons.chevron_right, color: _muted),
                   onTap: () => widget.onOpen(n),
                 ),

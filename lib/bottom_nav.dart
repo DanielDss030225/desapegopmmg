@@ -92,8 +92,8 @@ class _NavItem extends StatelessWidget {
               height: 26,
               decoration: BoxDecoration(
                   color: selected
-                      ? const Color(0xFFCAC3A9)
-                      : const Color(0x00CAC3A9),
+                      ? const Color(0xFFDCE7F0)
+                      : const Color(0x00DCE7F0),
                   borderRadius: BorderRadius.circular(13)),
               child: Icon(selected ? selectedIcon : icon,
                   color: colors.onSurface, size: 21),

@@ -75,7 +75,7 @@ enum RegistrationIssue {
 
   /// Conversa com o administrador, com a mensagem já escrita.
   Uri whatsAppUri({required String phone, required String number}) {
-    final message = '*$subject - Desapego Operacional*\n\n'
+    final message = '*$subject - Desapego PMMG*\n\n'
         'Olá! Tentei entrar no aplicativo e não consegui.\n\n'
         '*Motivo:* $reason\n'
         '*Telefone:* ${formatPhone(phone)}\n'

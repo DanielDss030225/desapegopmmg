@@ -12,7 +12,7 @@ import 'registration.dart';
 const _red = Color(0xFFB51F2B);
 const _ink = Color(0xFF151412);
 const _muted = Color(0xFF706B5D);
-const _gold = Color(0xFF8B7840);
+const _blueAccent = Color(0xFF2D6FA8);
 
 /// Quantas vezes uma pessoa, ou um IP de visitante, abriu o sistema.
 class AccessEntry {
@@ -231,7 +231,7 @@ class _AccessPanelState extends State<AccessPanel>
             contentPadding: EdgeInsets.zero,
             leading: Icon(
                 e.isGuest ? Icons.public : Icons.verified_user_outlined,
-                color: _gold),
+                color: _blueAccent),
             title: Text(e.isGuest ? 'Visitante' : e.name),
             subtitle: Text(
                 '${e.isGuest ? 'IP ${e.ip.isEmpty ? 'não identificado' : e.ip}' : 'Nº ${e.number}'}'

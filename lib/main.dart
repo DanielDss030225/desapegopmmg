@@ -39,15 +39,15 @@ const _databaseUrl = String.fromEnvironment(
   defaultValue: 'https://desapego-pmmg-default-rtdb.firebaseio.com',
 );
 
-// Paleta em cáqui, areia, preto e marfim.
+// Paleta em azul, preto e marfim.
 const _coral = Color(0xFFB51F2B);
-const _teal = Color(0xFF7D6C38);
+const _teal = Color(0xFF2D6FA8);
 const _ink = Color(0xFF151412);
 const _muted = Color(0xFF6B6556);
 const _paper = Color(0xFFF8F7F3);
 const _cardBg = Color(0xFFF3F0E9);
 const _cardBorder = Color(0xFFE5DECE);
-const _gold = Color(0xFF9A8448);
+const _blueAccent = Color(0xFF527FA8);
 
 /// Verdadeiro só até a primeira resposta. Não usa ConnectionState.waiting
 /// porque ele volta a ocorrer a cada rebuild, mesmo já havendo dados.
@@ -228,7 +228,7 @@ class DesapegoApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-        title: 'Desapego Operacional',
+        title: 'Desapego PMMG',
         debugShowCheckedModeBanner: false,
         theme: ThemeData(
           useMaterial3: true,
@@ -771,7 +771,7 @@ class _LoginScreenState extends State<LoginScreen> {
     final panel = _LoginPanel(
       title: switch (_step) {
         _LoginStep.createPassword => 'Olá, ${_user!.name}!',
-        _LoginStep.identify || _LoginStep.password => 'Desapego Operacional',
+        _LoginStep.identify || _LoginStep.password => 'Desapego PMMG',
       },
       subtitle: switch (_step) {
         _LoginStep.identify => _askNumber
@@ -802,6 +802,7 @@ class _LoginScreenState extends State<LoginScreen> {
         _LoginStep.password => 'Entrar',
       },
       onSubmit: _submit,
+      showInstitutionNotice: !wide,
       trailingAction: identifying
           ? null
           : TextButton(
@@ -882,12 +883,12 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 }
 
-const _loginHeaderKhaki = Color(0xFF988D6D);
+const _loginHeaderBlue = Color(0xFF355F86);
 const _loginPanelBg = Color(0xFF101010);
 const _loginInputBg = Color(0xFF262E3B);
 const _loginInputBorder = Color(0xFF343E4F);
-const _loginFocusKhaki = Color(0xFFDFD6B9);
-const _loginButtonKhaki = Color(0xFFDAC68B);
+const _loginFocusBlue = Color(0xFFA9C9E5);
+const _loginButtonBlue = Color(0xFF9DBFDD);
 const _loginErrorRed = Color(0xFFFF7A82);
 
 class _LoginHeroBanner extends StatelessWidget {
@@ -1004,6 +1005,7 @@ class _LoginPanel extends StatelessWidget {
     required this.loading,
     required this.buttonLabel,
     required this.onSubmit,
+    this.showInstitutionNotice = false,
     this.trailingAction,
     this.footer,
   });
@@ -1016,6 +1018,7 @@ class _LoginPanel extends StatelessWidget {
   final bool loading;
   final String buttonLabel;
   final VoidCallback onSubmit;
+  final bool showInstitutionNotice;
   final Widget? trailingAction;
   final Widget? footer;
 
@@ -1030,14 +1033,14 @@ class _LoginPanel extends StatelessWidget {
       ),
       colorScheme: baseTheme.colorScheme.copyWith(
         brightness: Brightness.dark,
-        primary: _loginFocusKhaki,
+        primary: _loginFocusBlue,
         onSurface: const Color(0xFFF3F4F6),
         onSurfaceVariant: const Color(0xFFCBD2DC),
       ),
       textSelectionTheme: const TextSelectionThemeData(
-        cursorColor: _loginFocusKhaki,
-        selectionColor: Color(0x66DAC68B),
-        selectionHandleColor: _loginButtonKhaki,
+        cursorColor: _loginFocusBlue,
+        selectionColor: Color(0x669DBFDD),
+        selectionHandleColor: _loginButtonBlue,
       ),
       iconTheme: const IconThemeData(color: Color(0xFFD5DAE2)),
       inputDecorationTheme: InputDecorationTheme(
@@ -1050,7 +1053,7 @@ class _LoginPanel extends StatelessWidget {
         suffixIconColor: const Color(0xFFD5DAE2),
         labelStyle: const TextStyle(color: Color(0xFF9AA3B2), fontSize: 14),
         floatingLabelStyle:
-            const TextStyle(color: _loginFocusKhaki, fontSize: 12.5),
+            const TextStyle(color: _loginFocusBlue, fontSize: 12.5),
         hintStyle: const TextStyle(color: Color(0xFF7B8596), fontSize: 14),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(5),
@@ -1062,7 +1065,7 @@ class _LoginPanel extends StatelessWidget {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(5),
-          borderSide: const BorderSide(color: _loginFocusKhaki, width: 1.2),
+          borderSide: const BorderSide(color: _loginFocusBlue, width: 1.2),
         ),
         disabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(5),
@@ -1096,6 +1099,49 @@ class _LoginPanel extends StatelessWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
+                            if (showInstitutionNotice) ...[
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 16, vertical: 12),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF1B2530),
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                      color: _loginFocusBlue.withOpacity(.2)),
+                                ),
+                                child: const Text(
+                                  'Um espaço exclusivo de compra, venda e desapego entre profissionais da segurança pública.',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    color: Color(0xFFD5DAE2),
+                                    fontSize: 13.5,
+                                    height: 1.35,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 16, vertical: 13),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF21384D),
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                      color: _loginFocusBlue.withOpacity(.35)),
+                                ),
+                                child: const Text(
+                                  'Importante: Este não é um sistema institucional!',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                    height: 1.3,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 20),
+                            ],
                             Text(
                               title,
                               style: const TextStyle(
@@ -1139,10 +1185,10 @@ class _LoginPanel extends StatelessWidget {
                                   child: FilledButton(
                                     onPressed: loading ? null : onSubmit,
                                     style: FilledButton.styleFrom(
-                                      backgroundColor: _loginButtonKhaki,
+                                      backgroundColor: _loginButtonBlue,
                                       foregroundColor: const Color(0xFF1A1814),
                                       disabledBackgroundColor:
-                                          const Color(0xFF8C8263),
+                                          const Color(0xFF21384D),
                                       minimumSize: const Size(104, 42),
                                       padding: const EdgeInsets.symmetric(
                                           horizontal: 24, vertical: 10),
@@ -1219,7 +1265,7 @@ class _LoginHeader extends StatelessWidget {
             left: 0,
             right: 0,
             height: bandHeight,
-            child: const ColoredBox(color: _loginHeaderKhaki),
+            child: const ColoredBox(color: _loginHeaderBlue),
           ),
           Positioned(
             top: bandHeight - stripeHeight,
@@ -1234,7 +1280,7 @@ class _LoginHeader extends StatelessWidget {
               'assets/shield_logo.png',
               height: logoHeight,
               fit: BoxFit.contain,
-              semanticLabel: 'Logo Desapego Operacional',
+              semanticLabel: 'Brasão Desapego PMMG',
             ),
           ),
         ],
@@ -1251,7 +1297,7 @@ class _DiagonalStripesPainter extends CustomPainter {
     canvas.clipRect(Offset.zero & size);
     final darkPaint = Paint()..color = _loginPanelBg;
     canvas.drawRect(Offset.zero & size, darkPaint);
-    final khakiPaint = Paint()..color = _loginHeaderKhaki;
+    final bluePaint = Paint()..color = _loginHeaderBlue;
     const stripeWidth = 10.0;
     const gap = 10.0;
     final skew = size.height;
@@ -1264,7 +1310,7 @@ class _DiagonalStripesPainter extends CustomPainter {
         ..lineTo(x + stripeWidth, size.height)
         ..lineTo(x, size.height)
         ..close();
-      canvas.drawPath(path, khakiPaint);
+      canvas.drawPath(path, bluePaint);
     }
   }
 
@@ -1551,9 +1597,7 @@ class Brand extends StatelessWidget {
           style: TextStyle(fontSize: brandSize, fontWeight: FontWeight.w800),
           children: const [
             TextSpan(text: 'Desapego', style: TextStyle(color: _ink)),
-            TextSpan(
-                text: ' Operacional',
-                style: TextStyle(color: Color(0xFF5D5026))),
+            TextSpan(text: ' PMMG', style: TextStyle(color: Color(0xFF2D6FA8))),
           ]),
     );
     if (!showShield) return text;
@@ -1564,7 +1608,7 @@ class Brand extends StatelessWidget {
           'assets/shield_logo.png',
           height: brandSize * 1.45,
           fit: BoxFit.contain,
-          semanticLabel: 'Logo Desapego Operacional',
+          semanticLabel: 'Brasão Desapego PMMG',
         ),
         const SizedBox(width: 10),
         text,
@@ -3808,7 +3852,7 @@ class ProductDetailSheet extends StatelessWidget {
             Wrap(spacing: 8, runSpacing: 8, children: [
               _detailTag(product.category, _teal),
               _detailTag(product.isBuying ? 'COMPRANDO' : 'VENDENDO',
-                  product.isBuying ? _teal : _gold),
+                  product.isBuying ? _teal : _blueAccent),
             ]),
             const SizedBox(height: 10),
             Text(product.title,
@@ -4080,14 +4124,14 @@ class ProductImage extends StatelessWidget {
 
   Widget _placeholder() {
     final (icon, colors) = switch (product.category) {
-      'Casa' => (Icons.chair_alt, const [Color(0xFFE9E0CB), Color(0xFFB6A573)]),
+      'Casa' => (Icons.chair_alt, const [Color(0xFFDCE7F0), Color(0xFF779BB9)]),
       'Eletrônicos' => (
           Icons.headphones,
-          const [Color(0xFFE5E1D5), Color(0xFF98917C)]
+          const [Color(0xFFE1EAF1), Color(0xFF8AA8C0)]
         ),
       'Livros' => (
           Icons.menu_book,
-          const [Color(0xFFEBDCC4), Color(0xFFAA8E53)]
+          const [Color(0xFFE5EDF4), Color(0xFF8AA7C0)]
         ),
       _ => (
           Icons.volunteer_activism,
