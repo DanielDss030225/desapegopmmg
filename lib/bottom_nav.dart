@@ -10,11 +10,15 @@ class AppBottomNav extends StatelessWidget {
       required this.onCatalog,
       required this.onAnnounce,
       required this.onProfile,
+      this.guest = false,
       super.key});
   static const barHeight = 58.0;
   static const bumpHeight = 18.0;
 
   final bool catalogSelected;
+
+  /// Visitante: mostra "Entrar" no lugar de "Perfil".
+  final bool guest;
   final VoidCallback onCatalog, onAnnounce, onProfile;
 
   @override
@@ -42,9 +46,9 @@ class AppBottomNav extends StatelessWidget {
                 _AnnounceButton(onTap: onAnnounce),
                 Expanded(
                   child: _NavItem(
-                      icon: Icons.person_outline,
+                      icon: guest ? Icons.login : Icons.person_outline,
                       selectedIcon: Icons.person,
-                      label: 'Perfil',
+                      label: guest ? 'Entrar' : 'Perfil',
                       selected: !catalogSelected,
                       onTap: onProfile),
                 ),

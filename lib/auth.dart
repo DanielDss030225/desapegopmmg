@@ -90,3 +90,44 @@ abstract final class Session {
     await storage.remove(_phoneKey);
   }
 }
+
+/// Até onde o visitante já viu as notificações, guardado só no aparelho.
+abstract final class GuestNotifications {
+  static const _key = 'guest.notificationsSeenAt';
+
+  static Future<int> readSeenAt() async =>
+      (await SharedPreferences.getInstance()).getInt(_key) ?? 0;
+
+  static Future<void> saveSeenAt(int createdAt) async =>
+      (await SharedPreferences.getInstance()).setInt(_key, createdAt);
+}
+
+/// Como o visitante se identificou ao falar com um anunciante. Fica só no
+/// aparelho, para não precisar digitar tudo de novo.
+class GuestIdentity {
+  const GuestIdentity({required this.name, required this.number});
+  final String name, number;
+  static const _nameKey = 'guest.name', _numberKey = 'guest.number';
+
+  Future<void> save() async {
+    try {
+      final storage = await SharedPreferences.getInstance();
+      await storage.setString(_nameKey, name);
+      await storage.setString(_numberKey, number);
+    } catch (error) {
+      debugPrint('Identificação não salva: $error');
+    }
+  }
+
+  static Future<GuestIdentity?> read() async {
+    try {
+      final storage = await SharedPreferences.getInstance();
+      final name = storage.getString(_nameKey);
+      final number = storage.getString(_numberKey);
+      if (name == null || number == null) return null;
+      return GuestIdentity(name: name, number: number);
+    } catch (_) {
+      return null;
+    }
+  }
+}

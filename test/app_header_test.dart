@@ -29,6 +29,13 @@ void main() {
     ));
   }
 
+  // A pesquisa só roda ao confirmar, com Enter ou com a lupa do campo.
+  Future<void> search(WidgetTester tester, String text) async {
+    await tester.enterText(find.byType(TextField), text);
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pump();
+  }
+
   double height(WidgetTester tester) =>
       tester.getSize(find.byType(AppHeader)).height;
 
@@ -36,7 +43,7 @@ void main() {
     await pump(tester);
     expect(height(tester), 60);
 
-    await tester.tap(find.byTooltip('Pesquisar'));
+    await tester.tap(find.byTooltip('Pesquisar').first);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 60));
     final halfway = height(tester);
@@ -47,6 +54,9 @@ void main() {
     expect(tester.testTextInput.isVisible, isTrue);
 
     await tester.enterText(find.byType(TextField), 'palio');
+    expect(searches, isEmpty);
+    await tester.tap(find.byTooltip('Pesquisar'));
+    await tester.pump();
     expect(searches, ['palio']);
 
     await tester.tap(find.byTooltip('Fechar pesquisa'));
@@ -58,9 +68,9 @@ void main() {
 
   testWidgets('logo volta ao início e fecha a pesquisa', (tester) async {
     await pump(tester);
-    await tester.tap(find.byTooltip('Pesquisar'));
+    await tester.tap(find.byTooltip('Pesquisar').first);
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), 'moto');
+    await search(tester, 'moto');
 
     await tester.tap(find.byType(Brand));
     await tester.pumpAndSettle();
@@ -75,9 +85,9 @@ void main() {
     state.close();
     expect(searches, isEmpty);
 
-    await tester.tap(find.byTooltip('Pesquisar'));
+    await tester.tap(find.byTooltip('Pesquisar').first);
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), 'moto');
+    await search(tester, 'moto');
     state.close();
     await tester.pumpAndSettle();
     expect(searches, ['moto', '']);
@@ -126,11 +136,11 @@ void main() {
     final field = tester.getRect(find.byType(TextField));
     expect(field.left, greaterThan(tester.getRect(find.byType(Brand)).right));
     expect(field.right, lessThan(tester.getRect(find.text('Catálogo')).left));
-    expect(find.byTooltip('Pesquisar'), findsNothing);
+    expect(find.byTooltip('Pesquisar'), findsOneWidget);
     await tester.tap(find.text('Perfil'));
     expect(profile, 1);
 
-    await tester.enterText(find.byType(TextField), 'moto');
+    await search(tester, 'moto');
     await tester.pump();
     expect(opened, 1);
     expect(searches, ['moto']);

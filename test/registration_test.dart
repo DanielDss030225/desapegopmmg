@@ -167,7 +167,7 @@ void main() {
               key: UniqueKey(),
               restore: restore,
               shellBuilder: (user) => Text('dentro ${user.number}'),
-              login: const Text('entrar'))));
+              guest: const Text('visitante'))));
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
     }
@@ -177,17 +177,49 @@ void main() {
     expect(find.text('dentro $number'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     await start(() async => null);
-    expect(find.text('entrar'), findsOneWidget);
+    expect(find.text('visitante'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
 
     var attempts = 0;
     await start(() async => ++attempts == 1
         ? throw Exception('sem rede')
         : const PoliceUser(number: number, name: 'Fulano', phone: phone));
-    expect(find.text('entrar'), findsNothing);
+    expect(find.text('visitante'), findsNothing);
     await tester.tap(find.text('Tentar novamente'));
     await tester.pumpAndSettle();
     expect(find.text('dentro $number'), findsOneWidget);
+  });
+
+  testWidgets('visitante: a entrada diz o motivo e permite voltar',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(
+      home: Builder(
+        builder: (context) => TextButton(
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => LoginScreen(
+                    registry: registry,
+                    passwords: FakePasswords(db),
+                    reason: 'Para anunciar, entre.'))),
+            child: const Text('catálogo')),
+      ),
+    ));
+    await tester.tap(find.text('catálogo'));
+    await tester.pumpAndSettle();
+    expect(find.text('Para anunciar, entre.'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('Continuar como visitante'));
+    await tester.pumpAndSettle();
+    expect(find.text('catálogo'), findsOneWidget);
+    expect(find.byType(LoginScreen), findsNothing);
+  });
+
+  test('visitante: as notificações vistas ficam no aparelho', () async {
+    expect(await GuestNotifications.readSeenAt(), 0);
+    await GuestNotifications.saveSeenAt(1766500000000);
+    expect(await GuestNotifications.readSeenAt(), 1766500000000);
   });
 
   testWidgets('altera somente a senha com a senha atual', (tester) async {

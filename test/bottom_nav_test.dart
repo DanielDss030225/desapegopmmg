@@ -36,4 +36,21 @@ void main() {
         ['catálogo', 'perfil', 'anunciar', 'anunciar', 'conteúdo']);
     expect(taps.skip(5), isNot(contains('conteúdo')));
   });
+
+  testWidgets('visitante vê "Entrar" no lugar de "Perfil"', (tester) async {
+    var taps = 0;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        bottomNavigationBar: AppBottomNav(
+            guest: true,
+            catalogSelected: true,
+            onCatalog: () {},
+            onAnnounce: () {},
+            onProfile: () => taps++),
+      ),
+    ));
+    expect(find.text('Perfil'), findsNothing);
+    await tester.tap(find.text('Entrar'));
+    expect(taps, 1);
+  });
 }

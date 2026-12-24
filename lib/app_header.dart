@@ -103,10 +103,12 @@ class AppHeaderState extends State<AppHeader>
     }
   }
 
-  void _onWideSearch(String query) {
-    // O campo também aparece no perfil, mas os resultados são do catálogo.
+  void _submitSearch() {
+    final query = _text.text.trim();
+    // A pesquisa também funciona quando o campo está aberto no perfil.
     if (query.isNotEmpty) widget.onSearchOpened();
     widget.onSearch(query);
+    _focus.unfocus();
   }
 
   Widget _logo() => Tooltip(
@@ -137,15 +139,13 @@ class AppHeaderState extends State<AppHeader>
                 builder: (_, __) => TextField(
                   controller: _text,
                   focusNode: _focus,
-                  onChanged: _onWideSearch,
+                  onSubmitted: (_) => _submitSearch(),
                   textInputAction: TextInputAction.search,
                   decoration: InputDecoration(
                       isDense: true,
                       filled: true,
                       fillColor: _headerSearchFill,
                       hintText: 'Buscar anúncios',
-                      prefixIcon:
-                          const Icon(Icons.search, color: _headerActiveLine),
                       enabledBorder: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(18),
                         borderSide:
@@ -156,12 +156,23 @@ class AppHeaderState extends State<AppHeader>
                         borderSide: const BorderSide(
                             color: _headerActiveLine, width: 1.5),
                       ),
-                      suffixIcon: _text.text.isEmpty
-                          ? null
-                          : IconButton(
+                      suffixIcon: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (_text.text.isNotEmpty)
+                            IconButton(
                               tooltip: 'Limpar pesquisa',
                               icon: const Icon(Icons.close, color: _headerInk),
-                              onPressed: close)),
+                              onPressed: close,
+                            ),
+                          IconButton(
+                            tooltip: 'Pesquisar',
+                            icon: const Icon(Icons.search,
+                                color: _headerActiveLine),
+                            onPressed: _submitSearch,
+                          ),
+                        ],
+                      )),
                 ),
               ),
             ),
@@ -233,14 +244,18 @@ class AppHeaderState extends State<AppHeader>
                               child: TextField(
                                 controller: _text,
                                 focusNode: _focus,
-                                onChanged: widget.onSearch,
+                                onSubmitted: (_) => _submitSearch(),
                                 textInputAction: TextInputAction.search,
                                 decoration: InputDecoration(
                                   filled: true,
                                   fillColor: _headerSearchFill,
                                   hintText: 'Buscar anúncios',
-                                  prefixIcon: const Icon(Icons.search,
-                                      color: _headerActiveLine),
+                                  suffixIcon: IconButton(
+                                    tooltip: 'Pesquisar',
+                                    icon: const Icon(Icons.search,
+                                        color: _headerActiveLine),
+                                    onPressed: _submitSearch,
+                                  ),
                                   enabledBorder: OutlineInputBorder(
                                     borderRadius: BorderRadius.circular(18),
                                     borderSide: const BorderSide(

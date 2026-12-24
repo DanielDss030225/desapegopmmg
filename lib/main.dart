@@ -16,6 +16,7 @@ import 'bottom_nav.dart';
 import 'category_icon.dart';
 import 'city_field.dart';
 import 'edit_profile_sheet.dart';
+import 'guest_contact_sheet.dart';
 import 'layout.dart';
 import 'lazy_masonry_grid.dart';
 import 'municipios_mg.dart';
@@ -264,12 +265,20 @@ class StartupError extends StatelessWidget {
       );
 }
 
-Widget _shellFor(PoliceUser user, {bool startOnProfile = false}) => MainShell(
+Widget _shellFor(PoliceUser user, {bool startAnnouncing = false}) => MainShell(
     userId: user.number,
     userName: user.name,
     userPhone: user.phone,
     userUnit: user.unit,
-    startOnProfile: startOnProfile);
+    startAnnouncing: startAnnouncing);
+
+/// O app para quem ainda não entrou: vê os anúncios, mas não publica.
+const _guestShell = MainShell(userId: '', userName: '', userPhone: '');
+
+Future<void> _requestLogin(BuildContext context, String reason,
+        {bool announce = false}) =>
+    Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => LoginScreen(reason: reason, announce: announce)));
 
 final _databaseRegistry = PoliceRegistry(
   read: (path) async => (await FirebaseDatabase.instance.ref(path).get()).value,
@@ -353,10 +362,10 @@ Future<void> _logout(BuildContext context) async {
   }
   if (!context.mounted) return;
   Navigator.of(context).pushAndRemoveUntil(
-      MaterialPageRoute(builder: (_) => const LoginScreen()), (_) => false);
+      MaterialPageRoute(builder: (_) => _guestShell), (_) => false);
 }
 
-/// Quem ficou conectado neste aparelho, ou nulo se for preciso entrar.
+/// Quem ficou conectado neste aparelho, ou nulo para abrir como visitante.
 Future<PoliceUser?> _restoreSession() async {
   final session = await Session.read();
   if (session == null) return null;
@@ -379,11 +388,11 @@ class SessionGate extends StatefulWidget {
   const SessionGate(
       {this.restore = _restoreSession,
       this.shellBuilder = _shellFor,
-      this.login = const LoginScreen(),
+      this.guest = _guestShell,
       super.key});
   final Future<PoliceUser?> Function() restore;
   final Widget Function(PoliceUser user) shellBuilder;
-  final Widget login;
+  final Widget guest;
   @override
   State<SessionGate> createState() => _SessionGateState();
 }
@@ -403,7 +412,7 @@ class _SessionGateState extends State<SessionGate> {
       if (!mounted) return;
       Navigator.of(context).pushReplacement(PageRouteBuilder(
           pageBuilder: (_, __, ___) =>
-              user == null ? widget.login : widget.shellBuilder(user),
+              user == null ? widget.guest : widget.shellBuilder(user),
           transitionsBuilder: (_, animation, __, child) =>
               FadeTransition(opacity: animation, child: child)));
     } catch (error) {
@@ -444,7 +453,15 @@ class LoginScreen extends StatefulWidget {
       {this.registry,
       this.passwords = const DatabasePasswords(),
       this.onEntered,
+      this.reason,
+      this.announce = false,
       super.key});
+
+  /// Por que a entrada foi pedida ao visitante.
+  final String? reason;
+
+  /// Abre o formulário de anúncio logo depois de entrar.
+  final bool announce;
 
   /// Só são informados nos testes.
   final PoliceRegistry? registry;
@@ -608,8 +625,11 @@ class _LoginScreenState extends State<LoginScreen> {
     if (!mounted) return;
     if (widget.onEntered case final onEntered?) return onEntered(user);
     unawaited(_syncProducts(user));
-    Navigator.of(context)
-        .pushReplacement(MaterialPageRoute(builder: (_) => _shellFor(user)));
+    // Também fecha a tela inicial de visitante, que está por baixo.
+    Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(
+            builder: (_) => _shellFor(user, startAnnouncing: widget.announce)),
+        (_) => false);
   }
 
   void _back() => setState(() {
@@ -722,7 +742,7 @@ class _LoginScreenState extends State<LoginScreen> {
       subtitle: switch (_step) {
         _LoginStep.identify => _askNumber
             ? 'Este telefone ainda não tem cadastro. Informe seu número de polícia para criar.'
-            : 'Informe seu telefone para entrar.',
+            : widget.reason ?? 'Informe seu telefone para entrar.',
         _LoginStep.createPassword => 'Crie uma senha para proteger sua conta.',
         _LoginStep.password =>
           'Digite a senha do telefone ${formatPhone(_user!.phone)}.',
@@ -771,10 +791,26 @@ class _LoginScreenState extends State<LoginScreen> {
               ),
             ),
       footer: identifying
-          ? const Text(
-              'Se já tiver cadastro, vamos pedir só a senha.',
-              style: TextStyle(color: Color(0xFF808692), fontSize: 12.5),
-            )
+          ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text(
+                'Se já tiver cadastro, vamos pedir só a senha.',
+                style: TextStyle(color: Color(0xFF808692), fontSize: 12.5),
+              ),
+              if (Navigator.of(context).canPop()) ...[
+                const SizedBox(height: 10),
+                TextButton.icon(
+                  onPressed:
+                      _loading ? null : () => Navigator.of(context).pop(),
+                  style: TextButton.styleFrom(
+                    foregroundColor: const Color(0xFFB4B9C2),
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                  ),
+                  icon: const Icon(Icons.arrow_back, size: 16),
+                  label: const Text('Continuar como visitante',
+                      style: TextStyle(fontSize: 13.5)),
+                ),
+              ],
+            ])
           : !creating
               ? Align(
                   alignment: Alignment.centerLeft,
@@ -1208,16 +1244,19 @@ class MainShell extends StatefulWidget {
       required this.userName,
       required this.userPhone,
       this.userUnit = '',
-      this.startOnProfile = false,
+      this.startAnnouncing = false,
       super.key});
+
+  /// O [userId] vazio indica um visitante.
   final String userId, userName, userPhone, userUnit;
-  final bool startOnProfile;
+  final bool startAnnouncing;
   @override
   State<MainShell> createState() => _MainShellState();
 }
 
 class _MainShellState extends State<MainShell> {
-  late int _index = widget.startOnProfile ? 1 : 0;
+  int _index = 0;
+  late final _isGuest = widget.userId.isEmpty;
   String _query = '';
   // Trocar este número recria as telas, que buscam os dados de novo.
   int _reloads = 0;
@@ -1230,8 +1269,15 @@ class _MainShellState extends State<MainShell> {
   @override
   void initState() {
     super.initState();
-    final seen = FirebaseDatabase.instance
-        .ref('policiais/${widget.userId}/notificationsSeenAt');
+    if (widget.startAnnouncing) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _announce();
+      });
+    }
+    final seen = _isGuest
+        ? null
+        : FirebaseDatabase.instance
+            .ref('policiais/${widget.userId}/notificationsSeenAt');
     _notifications = NotificationCenter(
       userId: widget.userId,
       notifications: FirebaseDatabase.instance
@@ -1244,9 +1290,11 @@ class _MainShellState extends State<MainShell> {
                   if (child.value case final Map data)
                     AppNotification.fromMap(child.key ?? '', data)
               ]),
-      seenAt: seen.onValue
-          .map((event) => (event.snapshot.value as num? ?? 0).toInt()),
-      saveSeenAt: seen.set,
+      seenAt: seen == null
+          ? Stream.fromFuture(GuestNotifications.readSeenAt())
+          : seen.onValue
+              .map((event) => (event.snapshot.value as num? ?? 0).toInt()),
+      saveSeenAt: seen == null ? GuestNotifications.saveSeenAt : seen.set,
       onNew: _showBanner,
     );
   }
@@ -1309,6 +1357,10 @@ class _MainShellState extends State<MainShell> {
   }
 
   void _showProfile() {
+    if (_isGuest) {
+      _requestLogin(context, 'Informe seu telefone para entrar.');
+      return;
+    }
     _header.currentState?.close();
     setState(() => _index = 1);
   }
@@ -1328,19 +1380,22 @@ class _MainShellState extends State<MainShell> {
             label: 'Catálogo',
             selected: _index == 0,
             onTap: _onCatalogPressed),
+        if (!_isGuest)
+          HeaderNavButton(
+              icon: const Icon(Icons.favorite_outline),
+              label: 'Favoritos',
+              onTap: _showFavorites),
         HeaderNavButton(
-            icon: const Icon(Icons.favorite_outline),
-            label: 'Favoritos',
-            onTap: _showFavorites),
-        HeaderNavButton(
-            icon: IgnorePointer(
-              child: ProfileAvatar(
-                  userId: widget.userId,
-                  userName: widget.userName,
-                  radius: 17,
-                  showCamera: false),
-            ),
-            label: 'Perfil',
+            icon: _isGuest
+                ? const Icon(Icons.login)
+                : IgnorePointer(
+                    child: ProfileAvatar(
+                        userId: widget.userId,
+                        userName: widget.userName,
+                        radius: 17,
+                        showCamera: false),
+                  ),
+            label: _isGuest ? 'Entrar' : 'Perfil',
             selected: _index == 1,
             onTap: _showProfile),
         const SizedBox(width: 4),
@@ -1363,6 +1418,12 @@ class _MainShellState extends State<MainShell> {
       });
 
   void _announce() async {
+    if (_isGuest) {
+      await _requestLogin(
+          context, 'Para anunciar, entre com seu número de telefone.',
+          announce: true);
+      return;
+    }
     final made = await showAdaptiveModal<bool>(
       context: context,
       backgroundColor: _paper,
@@ -1415,7 +1476,7 @@ class _MainShellState extends State<MainShell> {
                     userName: widget.userName,
                     query: _query,
                   ),
-                  _profile,
+                  if (!_isGuest) _profile,
                 ],
               ),
             ),
@@ -1429,6 +1490,7 @@ class _MainShellState extends State<MainShell> {
               onCatalog: _onCatalogPressed,
               onAnnounce: _announce,
               onProfile: _showProfile,
+              guest: _isGuest,
             ),
     );
   }
@@ -1491,21 +1553,24 @@ class _CatalogScreenState extends State<CatalogScreen> {
   @override
   void initState() {
     super.initState();
-    _favoritesSubscription = FirebaseDatabase.instance
-        .ref('policiais/${widget.userId}/favorites')
-        .onValue
-        .listen((event) {
-      final next = <String>{};
-      for (final child in event.snapshot.children) {
-        if (child.value == true) next.add(child.key ?? '');
-      }
-      if (mounted)
-        setState(() {
-          _favorites
-            ..clear()
-            ..addAll(next);
-        });
-    });
+    if (widget.userId.isNotEmpty) {
+      _favoritesSubscription = FirebaseDatabase.instance
+          .ref('policiais/${widget.userId}/favorites')
+          .onValue
+          .listen((event) {
+        final next = <String>{};
+        for (final child in event.snapshot.children) {
+          if (child.value == true) next.add(child.key ?? '');
+        }
+        if (mounted) {
+          setState(() {
+            _favorites
+              ..clear()
+              ..addAll(next);
+          });
+        }
+      });
+    }
     _categoriesSubscription =
         FirebaseDatabase.instance.ref('categories').onValue.listen((event) {
       final categoryRecords = event.snapshot.children
@@ -1758,7 +1823,10 @@ class _CatalogScreenState extends State<CatalogScreen> {
                           product: p,
                           favorite: _favorites.contains(p.id),
                           onTap: () => _showProduct(context, p),
-                          onFavorite: () => _toggleFavorite(p),
+                          // O visitante não tem favoritos.
+                          onFavorite: widget.userId.isEmpty
+                              ? null
+                              : () => _toggleFavorite(p),
                         );
                       },
                     ),
@@ -1928,8 +1996,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
       });
     } catch (_) {
       if (!mounted) return;
-      setState(() => _detailsError =
-          'Não foi possível salvar os dados. Tente novamente.');
+      setState(() =>
+          _detailsError = 'Não foi possível salvar os dados. Tente novamente.');
     } finally {
       if (mounted) setState(() => _savingDetails = false);
     }
@@ -2295,8 +2363,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       child: CircularProgressIndicator(
                           strokeWidth: 2, color: Colors.white))
                   : const Icon(Icons.save_outlined, size: 18),
-              label: Text(
-                  _savingDetails ? 'Salvando...' : 'Salvar informações'),
+              label:
+                  Text(_savingDetails ? 'Salvando...' : 'Salvar informações'),
             ),
           ),
         ],
@@ -2345,13 +2413,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
               if (onlyDigits(widget.userPhone) == adminPhone) ...[
                 const SizedBox(height: 16),
                 Align(
-                  alignment:
-                      wide ? Alignment.centerLeft : Alignment.center,
+                  alignment: wide ? Alignment.centerLeft : Alignment.center,
                   child: FilledButton.tonalIcon(
                     onPressed: () =>
                         Navigator.of(context).push(MaterialPageRoute(
-                      builder: (_) =>
-                          AdminScreen(userPhone: widget.userPhone),
+                      builder: (_) => AdminScreen(userPhone: widget.userPhone),
                     )),
                     icon: const Icon(Icons.admin_panel_settings_outlined),
                     label: const Text('Área administrativa'),
@@ -2373,8 +2439,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   subtitle: const Text('Anúncios que você salvou'),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                      builder: (_) =>
-                          FavoritesScreen(userId: widget.userId))),
+                      builder: (_) => FavoritesScreen(userId: widget.userId))),
                 ),
               ),
               const SizedBox(height: 26),
@@ -3392,6 +3457,8 @@ class ProductCard extends StatelessWidget {
   final Product product;
   final bool favorite;
   final VoidCallback onTap;
+
+  /// Sem esta ação (nem [onEdit]), o card não mostra botão sobre a foto.
   final VoidCallback? onFavorite;
 
   /// Nos anúncios do próprio usuário, mostra o lápis no lugar do coração.
@@ -3435,23 +3502,24 @@ class ProductCard extends StatelessWidget {
                             letterSpacing: .7)),
                   ),
                 ),
-              Positioned(
-                  top: 8,
-                  right: 8,
-                  child: IconButton.filled(
-                      tooltip: onEdit != null ? 'Editar anúncio' : null,
-                      onPressed: onEdit ?? onFavorite,
-                      style: IconButton.styleFrom(
-                          backgroundColor: Colors.white.withOpacity(.92),
-                          foregroundColor: onEdit != null ? _teal : _coral,
-                          minimumSize: const Size(38, 38)),
-                      icon: Icon(
-                          onEdit != null
-                              ? Icons.edit_outlined
-                              : favorite
-                                  ? Icons.favorite
-                                  : Icons.favorite_border,
-                          size: 20)))
+              if (onEdit != null || onFavorite != null)
+                Positioned(
+                    top: 8,
+                    right: 8,
+                    child: IconButton.filled(
+                        tooltip: onEdit != null ? 'Editar anúncio' : null,
+                        onPressed: onEdit ?? onFavorite,
+                        style: IconButton.styleFrom(
+                            backgroundColor: Colors.white.withOpacity(.92),
+                            foregroundColor: onEdit != null ? _teal : _coral,
+                            minimumSize: const Size(38, 38)),
+                        icon: Icon(
+                            onEdit != null
+                                ? Icons.edit_outlined
+                                : favorite
+                                    ? Icons.favorite
+                                    : Icons.favorite_border,
+                            size: 20)))
             ]),
             Padding(
                 padding: const EdgeInsets.fromLTRB(11, 10, 11, 12),
@@ -3525,11 +3593,29 @@ class ProductCard extends StatelessWidget {
 }
 
 class ProductDetailSheet extends StatelessWidget {
-  const ProductDetailSheet({required this.product, this.fullScreen = false, super.key});
+  const ProductDetailSheet(
+      {required this.product, this.fullScreen = false, super.key});
   final Product product;
   final bool fullScreen;
 
   Future<void> _contact(BuildContext context) async {
+    Object? session;
+    try {
+      session = await Session.read();
+    } catch (_) {}
+    if (!context.mounted) return;
+    GuestIdentity? guest;
+    if (session == null) {
+      guest = await showAdaptiveModal<GuestIdentity>(
+        context: context,
+        backgroundColor: _paper,
+        maxWidth: 460,
+        builder: (_) => GuestContactSheet(
+            isListed: (number) async =>
+                await _databaseRegistry.load(number, '') != null),
+      );
+      if (guest == null || !context.mounted) return;
+    }
     var rawPhone = product.ownerPhone;
     if (rawPhone.isEmpty && product.ownerId.isNotEmpty) {
       try {
@@ -3546,8 +3632,8 @@ class ProductDetailSheet extends StatelessWidget {
       _showBaseMessage(context, 'Este anúncio não tem telefone de contato.');
       return;
     }
-    final message = Uri.encodeComponent(
-        'Olá! Tenho interesse no anúncio "${product.title}".');
+    final message =
+        Uri.encodeComponent(contactMessage(product.title, guest: guest));
     final uri = Uri.parse('https://wa.me/$phone?text=$message');
     if (!await launchUrl(uri, mode: LaunchMode.externalApplication) &&
         context.mounted) {
@@ -3559,11 +3645,11 @@ class ProductDetailSheet extends StatelessWidget {
   Widget build(BuildContext context) => fullScreen
       ? _desktopContent(context)
       : LayoutBuilder(
-        builder: (context, constraints) => ClipRRect(
-          clipper: SheetClipper(constraints.maxHeight),
-          child: Material(color: _paper, child: _content(context)),
-        ),
-      );
+          builder: (context, constraints) => ClipRRect(
+            clipper: SheetClipper(constraints.maxHeight),
+            child: Material(color: _paper, child: _content(context)),
+          ),
+        );
 
   Widget _desktopContent(BuildContext context) => SafeArea(
         child: Row(children: [
@@ -3612,9 +3698,8 @@ class ProductDetailSheet extends StatelessWidget {
         icon: Icon(product.isSold
             ? Icons.check_circle_outline
             : Icons.chat_bubble_outline),
-        label: Text(product.isSold
-            ? 'Anúncio vendido'
-            : 'Conversar com anunciante'),
+        label: Text(
+            product.isSold ? 'Anúncio vendido' : 'Conversar com anunciante'),
         style: FilledButton.styleFrom(
             backgroundColor: _coral,
             foregroundColor: Colors.white,
@@ -3622,82 +3707,68 @@ class ProductDetailSheet extends StatelessWidget {
       );
 
   Widget _details(BuildContext context) => Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 16, 20, 10),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 12, vertical: 6),
-                            decoration: BoxDecoration(
-                                color: const Color(0xFFEAE3CE),
-                                borderRadius: BorderRadius.circular(20)),
-                            child: Text(product.category,
-                                style: const TextStyle(
-                                    color: _teal,
-                                    fontWeight: FontWeight.w700))),
-                        const SizedBox(height: 10),
-                        Text(product.title,
-                            style: const TextStyle(
-                                color: _ink,
-                                fontSize: 25,
-                                fontWeight: FontWeight.w800)),
-                        const SizedBox(height: 5),
-                        Text(_productPriceLabel(product, showCents: true),
-                            style: const TextStyle(
-                                color: _coral,
-                                fontSize: 25,
-                                fontWeight: FontWeight.w800)),
-                        const SizedBox(height: 12),
-                        if (product.city.isNotEmpty)
-                          Row(children: [
-                            const Icon(Icons.location_on_outlined,
-                                color: _muted),
-                            const SizedBox(width: 6),
-                            Expanded(
-                                child: Text(product.city,
-                                    style: const TextStyle(
-                                        color: _muted, fontSize: 15)))
-                          ]),
-                        if (product.ownerName.isNotEmpty) ...[
-                          const SizedBox(height: 14),
-                          Row(children: [
-                            const Icon(Icons.person_outline, color: _teal),
-                            const SizedBox(width: 6),
-                            Expanded(
-                                child: Text(
-                                    'Anunciado por ${product.ownerName}',
-                                    style: const TextStyle(color: _muted)))
-                          ]),
-                        ],
-                        const SizedBox(height: 14),
-                        Wrap(spacing: 18, runSpacing: 8, children: [
-                          _stat(Icons.favorite_outline, _coral,
-                              product.favoriteClicks, 'curtida', 'curtidas'),
-                          // Soma a visualização registrada ao abrir o modal.
-                          _stat(
-                              Icons.visibility_outlined,
-                              _muted,
-                              product.viewsCount + 1,
-                              'visualização',
-                              'visualizações'),
-                        ]),
-                        if (product.description.trim().isNotEmpty) ...[
-                          const SizedBox(height: 20),
-                          const Text('Descrição',
-                              style: TextStyle(
-                                  color: _ink,
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.w800)),
-                          const SizedBox(height: 8),
-                          WhatsAppText(product.description,
-                              onLink: (uri) => _openLink(context, uri),
-                              style: const TextStyle(
-                                  color: _ink, fontSize: 15, height: 1.4)),
-                        ],
-                      ],
-                    ),
-                  );
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                    color: const Color(0xFFEAE3CE),
+                    borderRadius: BorderRadius.circular(20)),
+                child: Text(product.category,
+                    style: const TextStyle(
+                        color: _teal, fontWeight: FontWeight.w700))),
+            const SizedBox(height: 10),
+            Text(product.title,
+                style: const TextStyle(
+                    color: _ink, fontSize: 25, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 5),
+            Text(_productPriceLabel(product, showCents: true),
+                style: const TextStyle(
+                    color: _coral, fontSize: 25, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 12),
+            if (product.city.isNotEmpty)
+              Row(children: [
+                const Icon(Icons.location_on_outlined, color: _muted),
+                const SizedBox(width: 6),
+                Expanded(
+                    child: Text(product.city,
+                        style: const TextStyle(color: _muted, fontSize: 15)))
+              ]),
+            if (product.ownerName.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              Row(children: [
+                const Icon(Icons.person_outline, color: _teal),
+                const SizedBox(width: 6),
+                Expanded(
+                    child: Text('Anunciado por ${product.ownerName}',
+                        style: const TextStyle(color: _muted)))
+              ]),
+            ],
+            const SizedBox(height: 14),
+            Wrap(spacing: 18, runSpacing: 8, children: [
+              _stat(Icons.favorite_outline, _coral, product.favoriteClicks,
+                  'curtida', 'curtidas'),
+              // Soma a visualização registrada ao abrir o modal.
+              _stat(Icons.visibility_outlined, _muted, product.viewsCount + 1,
+                  'visualização', 'visualizações'),
+            ]),
+            if (product.description.trim().isNotEmpty) ...[
+              const SizedBox(height: 20),
+              const Text('Descrição',
+                  style: TextStyle(
+                      color: _ink, fontSize: 18, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 8),
+              WhatsAppText(product.description,
+                  onLink: (uri) => _openLink(context, uri),
+                  style:
+                      const TextStyle(color: _ink, fontSize: 15, height: 1.4)),
+            ],
+          ],
+        ),
+      );
 
   Widget _stat(IconData icon, Color color, int count, String singular,
           String plural) =>
@@ -3791,7 +3862,10 @@ class SheetClipper extends CustomClipper<RRect> {
 
 class ProductImageFrame extends StatefulWidget {
   const ProductImageFrame(
-      {required this.product, this.adaptHeight = false, this.fillAvailable = false, super.key});
+      {required this.product,
+      this.adaptHeight = false,
+      this.fillAvailable = false,
+      super.key});
   final Product product;
   final bool fillAvailable;
 

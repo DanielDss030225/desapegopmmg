@@ -100,6 +100,20 @@ void main() {
     await tester.tap(find.byTooltip('Editar anúncio'));
     expect((edits, taps), (1, 0));
 
+    // Visitante: sem coração nem lápis.
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: SingleChildScrollView(
+                child: ProductCard(product: product, onTap: () {})))));
+    expect(find.byType(IconButton), findsNothing);
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: SingleChildScrollView(
+                child: ProductCard(
+                    product: product, onTap: () {}, onFavorite: () {})))));
+    expect(
+        find.widgetWithIcon(IconButton, Icons.favorite_border), findsOneWidget);
+
     await tester.pumpWidget(const MaterialApp(
         home: Scaffold(body: ProductDetailSheet(product: product))));
     expect(find.text('1 curtida'), findsOneWidget);
