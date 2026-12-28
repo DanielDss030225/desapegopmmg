@@ -4637,10 +4637,15 @@ class _AddProductSheetState extends State<AddProductSheet> {
   bool _isFree = false;
   bool _isBuying = false;
   bool _saving = false;
+  bool _accountContactComplete = false;
 
   @override
   void initState() {
     super.initState();
+    if (!widget.adminMode &&
+        FirebaseAuth.instance.currentUser?.uid == widget.userId) {
+      unawaited(_loadAccountContact());
+    }
     final product = widget.editingProduct;
     if (product == null) return;
     _title.text = product.title;
@@ -4668,6 +4673,27 @@ class _AddProductSheetState extends State<AddProductSheet> {
       if (product.ownerName != _unknownOwnerName) {
         _targetName.text = product.ownerName;
       }
+    }
+  }
+
+  Future<void> _loadAccountContact() async {
+    try {
+      final snapshot = await FirebaseDatabase.instance
+          .ref('users/${widget.userId}')
+          .get()
+          .timeout(const Duration(seconds: 10));
+      final value = snapshot.value;
+      if (!mounted || value is! Map) return;
+      final name = '${value['displayName'] ?? ''}'.trim();
+      final phone = '${value['phone'] ?? ''}'.trim();
+      if (name.isNotEmpty) _targetName.text = name;
+      if (phone.isNotEmpty) _targetPhone.text = formatPhone(phone);
+      setState(() {
+        _accountContactComplete = name.length >= 3 &&
+            phone.replaceAll(RegExp(r'\D'), '').length >= 10;
+      });
+    } catch (_) {
+      // Mantém os campos visíveis para completar os dados manualmente.
     }
   }
 
@@ -4766,19 +4792,32 @@ class _AddProductSheetState extends State<AddProductSheet> {
     final price = _parseBrazilianReal(priceText);
     // Um preço vazio sem marcação explícita continua sendo "A combinar".
     final negotiable = !_isFree && (_priceNegotiable || priceText.isEmpty);
+    final enteredPhone = _targetPhone.text.replaceAll(RegExp(r'\D'), '');
     final targetPhone = widget.adminMode
-        ? _targetPhone.text.replaceAll(RegExp(r'\D'), '')
-        : widget.userPhone.replaceAll(RegExp(r'\D'), '');
-    final targetName = _targetName.text.trim().replaceAll(RegExp(r'\s+'), ' ');
-    if (_title.text.trim().isEmpty ||
-        _category == null ||
-        targetPhone.length < 10 ||
-        (widget.adminMode && targetName.isEmpty)) {
-      _showBaseMessage(
-          context,
-          widget.adminMode
-              ? 'Preencha telefone, nome do anunciante, nome do anúncio e categoria.'
-              : 'Preencha nome e categoria.');
+        ? enteredPhone
+        : enteredPhone.isNotEmpty
+            ? enteredPhone
+            : widget.userPhone.replaceAll(RegExp(r'\D'), '');
+    final enteredName =
+        _targetName.text.trim().replaceAll(RegExp(r'\s+'), ' ');
+    final isFirebaseAccount =
+        FirebaseAuth.instance.currentUser?.uid == widget.userId;
+    final targetName = isFirebaseAccount || enteredName.isNotEmpty
+        ? enteredName
+        : widget.userName.trim();
+    if (_title.text.trim().isEmpty || _category == null) {
+      _showBaseMessage(context, 'Preencha o nome do anúncio e a categoria.');
+      return;
+    }
+    if (widget.adminMode &&
+        (targetPhone.length < 10 || targetName.isEmpty)) {
+      _showBaseMessage(context, 'Preencha telefone e nome do anunciante.');
+      return;
+    }
+    if (isFirebaseAccount &&
+        (targetPhone.length < 10 || targetName.length < 3)) {
+      _showBaseMessage(context,
+          'Informe seu nome e telefone para publicar o primeiro anúncio.');
       return;
     }
     if (!_isFree && !negotiable && (price == null || price < 0)) {
@@ -4787,8 +4826,15 @@ class _AddProductSheetState extends State<AddProductSheet> {
     }
     setState(() => _saving = true);
     try {
-      var ownerName = widget.userName;
+      var ownerName = targetName;
       var ownerId = widget.userId;
+      if (isFirebaseAccount) {
+        await FirebaseDatabase.instance.ref('users/${widget.userId}').update({
+          'displayName': targetName,
+          'phone': targetPhone,
+        });
+        _accountContactComplete = true;
+      }
       if (widget.adminMode) {
         // Sem cadastro, o anúncio fica no telefone até a pessoa entrar.
         final editing = widget.editingProduct;
@@ -4968,6 +5014,30 @@ class _AddProductSheetState extends State<AddProductSheet> {
             if (widget.adminMode) ...[
               AdvertiserFields(
                   phone: _targetPhone, name: _targetName, enabled: !_saving),
+              const SizedBox(height: 12),
+            ] else if (FirebaseAuth.instance.currentUser?.uid ==
+                widget.userId &&
+                !_accountContactComplete) ...[
+              TextField(
+                controller: _targetName,
+                enabled: !_saving,
+                textCapitalization: TextCapitalization.words,
+                decoration: const InputDecoration(
+                    labelText: 'Seu nome',
+                    prefixIcon: Icon(Icons.person_outline)),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _targetPhone,
+                enabled: !_saving,
+                keyboardType: TextInputType.phone,
+                inputFormatters: [BrazilianPhoneInputFormatter()],
+                decoration: const InputDecoration(
+                    labelText: 'Telefone / WhatsApp',
+                    prefixIcon: Icon(Icons.phone_outlined),
+                    helperText:
+                        'Usaremos estes dados nos seus próximos anúncios.'),
+              ),
               const SizedBox(height: 12),
             ],
             SegmentedButton<bool>(
