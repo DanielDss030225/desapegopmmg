@@ -126,6 +126,13 @@ class ProductFeed<T> extends ChangeNotifier {
       }
     }
     for (final entry in entries) {
+      final current = _entries[entry.id];
+      // O Realtime Database pode emitir um snapshot intermediário com a chave
+      // do produto, mas sem o objeto completo (value == null). Não deixe esse
+      // evento transitório apagar um anúncio já carregado do catálogo.
+      if (entry.value == null && current?.value != null) {
+        continue;
+      }
       _entries[entry.id] = entry;
     }
 
