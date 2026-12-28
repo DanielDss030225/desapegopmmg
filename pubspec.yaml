@@ -21,6 +21,8 @@ dependencies:
   crypto: ^3.0.8
   http: ^1.7.0
   visibility_detector: ^0.4.0+2
+  firebase_auth: ^6.7.1
+  google_sign_in: ^7.2.0
 dev_dependencies:
   flutter_test:
     sdk: flutter

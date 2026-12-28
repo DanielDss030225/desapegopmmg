@@ -1,9 +1,6 @@
-import 'dart:async';
-
-import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
 import 'auth.dart';
@@ -21,6 +18,7 @@ class AccessEntry {
       required this.lastAt,
       this.name = '',
       this.number = '',
+      this.uid = '',
       this.ip = ''});
 
   factory AccessEntry.fromMap(Map<Object?, Object?> data) => AccessEntry(
@@ -28,11 +26,12 @@ class AccessEntry {
       lastAt: (data['lastAt'] as num? ?? 0).toInt(),
       name: '${data['name'] ?? ''}',
       number: '${data['number'] ?? ''}',
+      uid: '${data['uid'] ?? ''}',
       ip: '${data['ip'] ?? ''}');
 
   final int count, lastAt;
-  final String name, number, ip;
-  bool get isGuest => number.isEmpty;
+  final String name, number, uid, ip;
+  bool get isGuest => number.isEmpty && uid.isEmpty;
 }
 
 /// Chave em `acessos`: pontos e dois-pontos do IP viram "_", porque o banco
@@ -80,28 +79,30 @@ Future<void> recordAccess(PoliceUser? user) async {
   }
 }
 
-/// Lê os acessos com a senha do administrador; nulo se ela estiver errada.
-///
-/// O app não usa Firebase Auth, então o banco não sabe quem está lendo. A regra
-/// de `acessos` exige que o limite da consulta seja "~" e a senha embaralhada.
-/// Nenhuma chave vem depois de "~", por isso a lista chega completa.
-Future<List<AccessEntry>?> _loadAccesses(String password) async {
+Future<void> recordFirebaseAccess(String uid, String name) async {
+  try {
+    await FirebaseDatabase.instance.ref('acessos/u_$uid').update({
+      'count': ServerValue.increment(1),
+      'lastAt': ServerValue.timestamp,
+      'uid': uid,
+      'name': name.length > 60 ? name.substring(0, 60) : name,
+    });
+  } catch (error) {
+    debugPrint('Acesso não registrado: $error');
+  }
+}
+
+/// Lê o painel depois de o Firebase Authentication confirmar a conta admin.
+Future<List<AccessEntry>?> _loadAccesses(String _) async {
   const timeout = Duration(seconds: 15);
+  final user = FirebaseAuth.instance.currentUser;
+  if (user?.emailVerified != true ||
+      user?.email?.toLowerCase() != 'maispraticodesenvolvimento@gmail.com') {
+    return null;
+  }
   final database = FirebaseDatabase.instance.ref();
-  final number = (await database
-          .child('telefones/$adminPhone/number')
-          .get()
-          .timeout(timeout))
-      .value;
-  if (number == null) return null;
-  final hash = hashPassword('$number', normalizePassword(password));
-  if (!await const DatabasePasswords().check('$number', hash)) return null;
-  final snapshot = await database
-      .child('acessos')
-      .orderByKey()
-      .endAt('~${hash.replaceAll('/', '_')}')
-      .get()
-      .timeout(timeout);
+  final snapshot =
+      await database.child('acessos').orderByKey().get().timeout(timeout);
   return [
     for (final child in snapshot.children)
       if (child.value case final Map data) AccessEntry.fromMap(data)
@@ -128,7 +129,6 @@ class AccessPanel extends StatefulWidget {
 class _AccessPanelState extends State<AccessPanel>
     with AutomaticKeepAliveClientMixin {
   static const _pageSize = 10;
-  final _password = TextEditingController();
   List<AccessEntry>? _entries;
   int _visible = _pageSize;
   bool _loading = false;
@@ -138,18 +138,8 @@ class _AccessPanelState extends State<AccessPanel>
   @override
   bool get wantKeepAlive => true;
 
-  @override
-  void dispose() {
-    _password.dispose();
-    super.dispose();
-  }
-
   Future<void> _load() async {
     if (_loading) return;
-    if (!isValidPassword(_password.text)) {
-      setState(() => _error = 'A senha tem 5 números e 1 letra.');
-      return;
-    }
     setState(() {
       _loading = true;
       _error = null;
@@ -157,8 +147,10 @@ class _AccessPanelState extends State<AccessPanel>
     List<AccessEntry>? entries;
     String? error;
     try {
-      entries = await widget.load(_password.text);
-      if (entries == null) error = 'Senha incorreta.';
+      entries = await widget.load('');
+      if (entries == null) {
+        error = 'Entre com a conta administradora verificada.';
+      }
       entries?.sort((a, b) => b.lastAt.compareTo(a.lastAt));
     } on FirebaseException catch (e) {
       error = isPermissionDenied(e)
@@ -187,30 +179,13 @@ class _AccessPanelState extends State<AccessPanel>
       );
 
   List<Widget> _locked() => [
-        const Text('Digite sua senha para ver quem acessou.',
+        const Text('A lista é carregada com a conta administradora.',
             style: TextStyle(color: _muted)),
-        const SizedBox(height: 10),
-        TextField(
-          controller: _password,
-          enabled: !_loading,
-          obscureText: true,
-          autocorrect: false,
-          enableSuggestions: false,
-          keyboardType: TextInputType.visiblePassword,
-          inputFormatters: [
-            FilteringTextInputFormatter.allow(RegExp('[0-9A-Za-z]')),
-            LengthLimitingTextInputFormatter(6),
-          ],
-          onSubmitted: (_) => _load(),
-          decoration: const InputDecoration(
-              labelText: 'Senha do administrador',
-              prefixIcon: Icon(Icons.lock_outline)),
-        ),
         const SizedBox(height: 10),
         FilledButton.icon(
           onPressed: _loading ? null : _load,
-          icon: const Icon(Icons.visibility_outlined),
-          label: Text(_loading ? 'Carregando...' : 'Ver acessos'),
+          icon: const Icon(Icons.refresh),
+          label: Text(_loading ? 'Carregando...' : 'Carregar acessos'),
           style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
         ),
       ];
@@ -219,7 +194,7 @@ class _AccessPanelState extends State<AccessPanel>
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           _metric(
               'Total de acessos', entries.fold(0, (sum, e) => sum + e.count)),
-          _metric('Militares', entries.where((e) => !e.isGuest).length),
+          _metric('Contas', entries.where((e) => !e.isGuest).length),
           _metric('Visitantes (IPs)', entries.where((e) => e.isGuest).length),
         ]),
         const SizedBox(height: 8),
@@ -234,7 +209,7 @@ class _AccessPanelState extends State<AccessPanel>
                 color: _blueAccent),
             title: Text(e.isGuest ? 'Visitante' : e.name),
             subtitle: Text(
-                '${e.isGuest ? 'IP ${e.ip.isEmpty ? 'não identificado' : e.ip}' : 'Nº ${e.number}'}'
+                '${e.isGuest ? 'IP ${e.ip.isEmpty ? 'não identificado' : e.ip}' : e.uid.isNotEmpty ? 'Conta ${e.uid}' : 'Nº ${e.number}'}'
                 '\nÚltimo: ${_formatDate(e.lastAt)}'),
             trailing: Text(_accesses(e.count),
                 style:

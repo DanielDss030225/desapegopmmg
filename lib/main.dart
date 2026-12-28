@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:ui' as ui;
 
 import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
@@ -17,7 +18,7 @@ import 'auth.dart';
 import 'bottom_nav.dart';
 import 'category_icon.dart';
 import 'city_field.dart';
-import 'edit_profile_sheet.dart';
+import 'firebase_login.dart';
 import 'guest_contact_sheet.dart';
 import 'layout.dart';
 import 'lazy_masonry_grid.dart';
@@ -38,6 +39,16 @@ const _databaseUrl = String.fromEnvironment(
   'FIREBASE_DATABASE_URL',
   defaultValue: 'https://desapego-pmmg-default-rtdb.firebaseio.com',
 );
+final _recordedFirebaseSessions = <String>{};
+bool _guestAccessRecorded = false;
+const _adminEmail = String.fromEnvironment(
+  'ADMIN_EMAIL',
+  defaultValue: 'maispraticodesenvolvimento@gmail.com',
+);
+bool _isAdminEmail(String email, bool emailVerified) =>
+    emailVerified &&
+    _adminEmail.isNotEmpty &&
+    email.trim().toLowerCase() == _adminEmail.toLowerCase();
 
 // Paleta em azul, preto e marfim.
 const _coral = Color(0xFFB51F2B);
@@ -268,7 +279,7 @@ class DesapegoApp extends StatelessWidget {
             ),
           ),
         ),
-        home: const SessionGate(),
+        home: const FirebaseSessionGate(),
       );
 }
 
@@ -304,24 +315,59 @@ const _guestShell = MainShell(userId: '', userName: '', userPhone: '');
 Future<void> _requestLogin(BuildContext context, String reason,
         {bool announce = false}) =>
     Navigator.of(context).push(MaterialPageRoute(
-        builder: (_) => LoginScreen(reason: reason, announce: announce)));
+        builder: (_) => FirebaseLoginScreen(
+              reason: reason,
+              announce: announce,
+              onAuthenticated: (user, startAnnouncing) =>
+                  _enterFirebaseAccount(context, user, startAnnouncing),
+            )));
+
+Future<void> _enterFirebaseAccount(
+    BuildContext context, User user, bool startAnnouncing) async {
+  final snapshot =
+      await FirebaseDatabase.instance.ref('users/${user.uid}').get();
+  final value = snapshot.value;
+  final data = value is Map ? value : const <String, Object?>{};
+  if (!context.mounted) return;
+  unawaited(recordFirebaseAccess(user.uid,
+      '${data['displayName'] ?? user.displayName ?? user.email ?? ''}'));
+  Navigator.of(context).pushAndRemoveUntil(
+    MaterialPageRoute(
+      builder: (_) => MainShell(
+        userId: user.uid,
+        userName: '${data['displayName'] ?? user.displayName ?? ''}',
+        userPhone: '${data['phone'] ?? ''}',
+        userEmail: user.email ?? '',
+        userEmailVerified: user.emailVerified,
+        startAnnouncing: startAnnouncing,
+      ),
+    ),
+    (_) => false,
+  );
+}
 
 final _databaseRegistry = PoliceRegistry(
   read: (path) async => (await FirebaseDatabase.instance.ref(path).get()).value,
   write: (values) => FirebaseDatabase.instance.ref().update(values),
 );
 
-Future<void> _editProfile(BuildContext context, PoliceUser user) async {
-  final updated = await showAdaptiveModal<PoliceUser>(
-    context: context,
-    backgroundColor: _paper,
-    builder: (_) => EditProfileSheet(
-        user: user,
-        registry: _databaseRegistry,
-        timestamp: ServerValue.timestamp),
-  );
-  if (updated == null || !context.mounted) return;
-  _showBaseMessage(context, 'Senha alterada com sucesso!');
+Future<void> _sendAccountPasswordReset(
+    BuildContext context, String email) async {
+  if (email.isEmpty) {
+    _showBaseMessage(context, 'Esta conta não usa e-mail e senha.');
+    return;
+  }
+  try {
+    await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
+    if (context.mounted) {
+      _showBaseMessage(context, 'Enviamos um link de senha para $email.');
+    }
+  } on FirebaseAuthException catch (error) {
+    if (context.mounted) {
+      _showBaseMessage(
+          context, 'Não foi possível enviar o link (${error.code}).');
+    }
+  }
 }
 
 /// Liga ao número de polícia os anúncios que ainda estão no telefone (de
@@ -366,7 +412,7 @@ Future<void> _logout(BuildContext context) async {
     builder: (dialogContext) => AlertDialog(
       title: const Text('Sair da conta?'),
       content:
-          const Text('Para entrar de novo, você vai precisar da sua senha.'),
+          const Text('Você poderá entrar novamente com seu e-mail ou Google.'),
       actions: [
         TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
@@ -380,6 +426,7 @@ Future<void> _logout(BuildContext context) async {
   if (confirmed != true || !context.mounted) return;
   try {
     await Session.clear();
+    await FirebaseAuth.instance.signOut();
   } catch (_) {
     if (context.mounted) {
       _showBaseMessage(context, 'Não foi possível sair. Tente novamente.');
@@ -387,6 +434,8 @@ Future<void> _logout(BuildContext context) async {
     return;
   }
   if (!context.mounted) return;
+  _guestAccessRecorded = true;
+  unawaited(recordAccess(null));
   Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute(builder: (_) => _guestShell), (_) => false);
 }
@@ -476,6 +525,50 @@ class _SessionGateState extends State<SessionGate> {
             ],
           ]),
         ),
+      );
+}
+
+/// Restaura a sessão persistida pelo Firebase Authentication.
+class FirebaseSessionGate extends StatelessWidget {
+  const FirebaseSessionGate({this.startAnnouncing = false, super.key});
+  final bool startAnnouncing;
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder<User?>(
+        stream: FirebaseAuth.instance.authStateChanges(),
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Scaffold(
+                body: Center(child: CircularProgressIndicator()));
+          }
+          final user = snapshot.data;
+          if (user == null) {
+            if (!_guestAccessRecorded) {
+              _guestAccessRecorded = true;
+              unawaited(recordAccess(null));
+            }
+            return _guestShell;
+          }
+          return FutureBuilder<DataSnapshot>(
+            future: FirebaseDatabase.instance.ref('users/${user.uid}').get(),
+            builder: (context, profile) {
+              final value = profile.data?.value;
+              final data = value is Map ? value : const <String, Object?>{};
+              if (profile.hasData && _recordedFirebaseSessions.add(user.uid)) {
+                unawaited(recordFirebaseAccess(user.uid,
+                    '${data['displayName'] ?? user.displayName ?? user.email ?? ''}'));
+              }
+              return MainShell(
+                userId: user.uid,
+                userName: '${data['displayName'] ?? user.displayName ?? ''}',
+                userPhone: '${data['phone'] ?? ''}',
+                userEmail: user.email ?? '',
+                userEmailVerified: user.emailVerified,
+                startAnnouncing: startAnnouncing,
+              );
+            },
+          );
+        },
       );
 }
 
@@ -1324,11 +1417,15 @@ class MainShell extends StatefulWidget {
       required this.userName,
       required this.userPhone,
       this.userUnit = '',
+      this.userEmail = '',
+      this.userEmailVerified = false,
       this.startAnnouncing = false,
       super.key});
 
   /// O [userId] vazio indica um visitante.
   final String userId, userName, userPhone, userUnit;
+  final String userEmail;
+  final bool userEmailVerified;
   final bool startAnnouncing;
   @override
   State<MainShell> createState() => _MainShellState();
@@ -1357,7 +1454,7 @@ class _MainShellState extends State<MainShell> {
     final seen = _isGuest
         ? null
         : FirebaseDatabase.instance
-            .ref('policiais/${widget.userId}/notificationsSeenAt');
+            .ref('users/${widget.userId}/notificationsSeenAt');
     _notifications = NotificationCenter(
       userId: widget.userId,
       notifications: FirebaseDatabase.instance
@@ -1420,7 +1517,9 @@ class _MainShellState extends State<MainShell> {
       userId: widget.userId,
       userName: widget.userName,
       userPhone: widget.userPhone,
-      userUnit: widget.userUnit);
+      userUnit: widget.userUnit,
+      userEmail: widget.userEmail,
+      userEmailVerified: widget.userEmailVerified);
 
   /// Ao vir do perfil, o catálogo recomeça do zero, com o carregamento inicial.
   void _showCatalog() {
@@ -1646,7 +1745,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
     super.initState();
     if (widget.userId.isNotEmpty) {
       _favoritesSubscription = FirebaseDatabase.instance
-          .ref('policiais/${widget.userId}/favorites')
+          .ref('users/${widget.userId}/favorites')
           .onValue
           .listen((event) {
         final next = <String>{};
@@ -1917,9 +2016,8 @@ class _CatalogScreenState extends State<CatalogScreen> {
                                     dimension: 18,
                                     child: CircularProgressIndicator(
                                         strokeWidth: 2))
-                                : Icon(failed
-                                    ? Icons.refresh
-                                    : Icons.expand_more),
+                                : Icon(
+                                    failed ? Icons.refresh : Icons.expand_more),
                             label: Text(failed
                                 ? 'Tentar novamente'
                                 : _feed.loading
@@ -1941,10 +2039,14 @@ class ProfileScreen extends StatefulWidget {
       {required this.userId,
       required this.userName,
       required this.userPhone,
+      this.userEmail = '',
+      this.userEmailVerified = false,
       this.userUnit = '',
       super.key});
   final String userId;
   final String userName, userPhone, userUnit;
+  final String userEmail;
+  final bool userEmailVerified;
 
   @override
   State<ProfileScreen> createState() => _ProfileScreenState();
@@ -1963,7 +2065,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
   final _cityState = TextEditingController();
 
   late String _savedName = widget.userName;
-  late String _savedUnit = widget.userUnit;
   bool _loadingDetails = true;
   bool _savingDetails = false;
   String? _detailsError;
@@ -2003,7 +2104,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Future<void> _loadDetails() async {
     try {
       final snapshot = await FirebaseDatabase.instance
-          .ref('policiais/${widget.userId}')
+          .ref('users/${widget.userId}')
           .get()
           .timeout(const Duration(seconds: 15));
       if (!mounted) return;
@@ -2018,7 +2119,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
         if (value.containsKey('unit')) {
           final unit = text('unit');
           _unit.text = unit;
-          _savedUnit = unit;
         }
         _email.text = text('email');
         _cpf.text = text('cpf');
@@ -2047,7 +2147,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       _savingDetails = true;
       _detailsError = null;
     });
-    final base = 'policiais/${widget.userId}';
+    final base = 'users/${widget.userId}';
     try {
       await FirebaseDatabase.instance.ref().update({
         '$base/displayName': name,
@@ -2064,7 +2164,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
       final nameChanged = name != _savedName;
       setState(() {
         _savedName = name;
-        _savedUnit = unit;
       });
       if (nameChanged) {
         unawaited(_syncProducts(PoliceUser(
@@ -2144,6 +2243,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     TextInputType? keyboardType,
     TextCapitalization textCapitalization = TextCapitalization.none,
     List<TextInputFormatter>? formatters,
+    bool readOnly = false,
   }) =>
       Padding(
         padding: const EdgeInsets.symmetric(vertical: 5),
@@ -2152,6 +2252,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             final field = TextField(
               controller: controller,
               enabled: !_savingDetails && !_loadingDetails,
+              readOnly: readOnly,
               keyboardType: keyboardType,
               textCapitalization: textCapitalization,
               inputFormatters: formatters,
@@ -2187,15 +2288,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   Widget _buildMainCard(BuildContext context, bool wide) {
     final editButton = FilledButton.icon(
-      onPressed: () => _editProfile(
-        context,
-        PoliceUser(
-          number: widget.userId,
-          name: _savedName,
-          phone: onlyDigits(widget.userPhone),
-          unit: _savedUnit,
-        ),
-      ),
+      onPressed: () => _sendAccountPasswordReset(context, widget.userEmail),
       style: FilledButton.styleFrom(
         backgroundColor: _teal,
         foregroundColor: Colors.white,
@@ -2203,7 +2296,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         shape: const StadiumBorder(),
       ),
       icon: const Icon(Icons.lock_outline, size: 17),
-      label: const Text('Alterar senha',
+      label: const Text('Redefinir senha',
           style: TextStyle(fontWeight: FontWeight.w600)),
     );
 
@@ -2228,7 +2321,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             style: TextStyle(
                 color: _ink, fontSize: 16.5, fontWeight: FontWeight.w800)),
         const SizedBox(height: 10),
-        _infoRow('Nº de polícia', widget.userId),
+        _infoRow('E-mail da conta', widget.userEmail),
         _infoRow('Telefone / WhatsApp', formatPhone(widget.userPhone)),
         const SizedBox(height: 4),
         _editableRow(
@@ -2250,6 +2343,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           hint: 'seu@email.com',
           keyboardType: TextInputType.emailAddress,
           formatters: [LengthLimitingTextInputFormatter(120)],
+          readOnly: true,
         ),
         _editableRow(
           'CPF',
@@ -2343,8 +2437,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               fontWeight: FontWeight.w700)),
                       const SizedBox(height: 3),
                       Text(
-                        'Nº de polícia: ${widget.userId}'
-                        '${_savedUnit.isNotEmpty ? ' • $_savedUnit' : ''}',
+                        widget.userEmail,
                         style: const TextStyle(color: _muted, fontSize: 13),
                       ),
                     ],
@@ -2385,7 +2478,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                   fontSize: 13,
                                   fontWeight: FontWeight.w700)),
                           const SizedBox(height: 2),
-                          Text('Nº ${widget.userId}',
+                          Text(widget.userEmail,
                               style:
                                   const TextStyle(color: _muted, fontSize: 13)),
                         ],
@@ -2498,14 +2591,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
               const SizedBox(height: 18),
               _buildMainCard(context, wide),
-              if (onlyDigits(widget.userPhone) == adminPhone) ...[
+              if (_isAdminEmail(
+                  widget.userEmail, widget.userEmailVerified)) ...[
                 const SizedBox(height: 16),
                 Align(
                   alignment: wide ? Alignment.centerLeft : Alignment.center,
                   child: FilledButton.tonalIcon(
                     onPressed: () =>
                         Navigator.of(context).push(MaterialPageRoute(
-                      builder: (_) => AdminScreen(userPhone: widget.userPhone),
+                      builder: (_) => AdminScreen(
+                          userEmail: widget.userEmail,
+                          userEmailVerified: widget.userEmailVerified),
                     )),
                     icon: const Icon(Icons.admin_panel_settings_outlined),
                     label: const Text('Área administrativa'),
@@ -2712,9 +2808,8 @@ class FavoritesScreen extends StatelessWidget {
         appBar: AppBar(
             title: const Text('Meus favoritos'), backgroundColor: _paper),
         body: StreamBuilder<DatabaseEvent>(
-          stream: FirebaseDatabase.instance
-              .ref('policiais/$userId/favorites')
-              .onValue,
+          stream:
+              FirebaseDatabase.instance.ref('users/$userId/favorites').onValue,
           builder: (context, favoriteSnapshot) {
             final favoriteIds = favoriteSnapshot.hasData
                 ? favoriteSnapshot.data!.snapshot.children
@@ -2809,7 +2904,7 @@ class ProfileAvatar extends StatefulWidget {
 
 class ProfileAvatarState extends State<ProfileAvatar> {
   late final _photo = FirebaseDatabase.instance
-      .ref('policiais/${widget.userId}/profileImageBase64')
+      .ref('users/${widget.userId}/profileImageBase64')
       .onValue;
   bool _saving = false;
 
@@ -2824,7 +2919,7 @@ class ProfileAvatarState extends State<ProfileAvatar> {
     try {
       final encoded = base64Encode(await selected.readAsBytes());
       await FirebaseDatabase.instance
-          .ref('policiais/${widget.userId}/profileImageBase64')
+          .ref('users/${widget.userId}/profileImageBase64')
           .set(encoded);
     } catch (_) {
       if (mounted) {
@@ -2901,8 +2996,10 @@ class ProfileAvatarState extends State<ProfileAvatar> {
 }
 
 class AdminScreen extends StatefulWidget {
-  const AdminScreen({required this.userPhone, super.key});
-  final String userPhone;
+  const AdminScreen(
+      {required this.userEmail, required this.userEmailVerified, super.key});
+  final String userEmail;
+  final bool userEmailVerified;
 
   @override
   State<AdminScreen> createState() => _AdminScreenState();
@@ -2994,7 +3091,7 @@ class _AdminScreenState extends State<AdminScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (onlyDigits(widget.userPhone) != adminPhone) {
+    if (!_isAdminEmail(widget.userEmail, widget.userEmailVerified)) {
       return const Scaffold(
           body: Center(child: Text('Acesso não autorizado.')));
     }
@@ -3004,7 +3101,7 @@ class _AdminScreenState extends State<AdminScreen> {
       body: StreamBuilder<DatabaseEvent>(
         stream: FirebaseDatabase.instance.ref('products').onValue,
         builder: (context, productEvent) => StreamBuilder<DatabaseEvent>(
-          stream: FirebaseDatabase.instance.ref('telefones').onValue,
+          stream: FirebaseDatabase.instance.ref('users').onValue,
           builder: (context, userEvent) {
             final productsLoading = _isLoading(productEvent);
             final usersLoading = _isLoading(userEvent);
@@ -3023,12 +3120,12 @@ class _AdminScreenState extends State<AdminScreen> {
                     .map((child) {
                     final data = Map<String, dynamic>.from(child.value as Map);
                     return (
-                      name: '${data['name'] ?? 'Sem nome'}',
-                      phone: formatPhone(child.key ?? ''),
-                      number: '${data['number'] ?? ''}'
+                      name: '${data['displayName'] ?? 'Sem nome'}',
+                      email: '${data['email'] ?? ''}',
+                      phone: '${data['phone'] ?? ''}',
                     );
                   }).toList()
-                : <({String name, String phone, String number})>[];
+                : <({String name, String email, String phone})>[];
             return ListView(
               padding: const EdgeInsets.all(18),
               children: [
@@ -3091,7 +3188,8 @@ class _AdminScreenState extends State<AdminScreen> {
                           backgroundColor: Color(0xFFEAE3CE),
                           child: Icon(Icons.person_outline, color: _teal)),
                       title: Text(user.name),
-                      subtitle: Text('Nº ${user.number} • ${user.phone}'),
+                      subtitle: Text(
+                          '${user.email}${user.phone.isEmpty ? '' : ' • ${formatPhone(user.phone)}'}'),
                     )),
                 const SizedBox(height: 18),
                 const Text('Anúncios publicados',
@@ -3231,12 +3329,14 @@ class _AdminPoliceFormSheetState extends State<AdminPoliceFormSheet> {
       final database = FirebaseDatabase.instance.ref();
       final record = database.child('policiais/$number');
       if ((await record.get()).exists) {
-        if (mounted) _showBaseMessage(context, 'Este número PM já está cadastrado.');
+        if (mounted)
+          _showBaseMessage(context, 'Este número PM já está cadastrado.');
         return;
       }
       if (phone.isNotEmpty &&
           (await database.child('telefones/$phone').get()).exists) {
-        if (mounted) _showBaseMessage(context, 'Este telefone já está vinculado.');
+        if (mounted)
+          _showBaseMessage(context, 'Este telefone já está vinculado.');
         return;
       }
       final displayName = name.isEmpty ? 'Policial $number' : name;
@@ -3254,7 +3354,8 @@ class _AdminPoliceFormSheetState extends State<AdminPoliceFormSheet> {
       });
       if (mounted) Navigator.pop(context, true);
     } catch (_) {
-      if (mounted) _showBaseMessage(context, 'Não foi possível cadastrar o policial.');
+      if (mounted)
+        _showBaseMessage(context, 'Não foi possível cadastrar o policial.');
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -3570,6 +3671,7 @@ class Product {
   final int imagesRevision;
   final int favoriteClicks, viewsCount;
   final bool priceNegotiable, isFree, isSold;
+
   /// `buy` para quem procura comprar; anúncios antigos são `sell`.
   final String listingType;
   bool get isBuying => listingType == 'buy';
@@ -3623,10 +3725,14 @@ Future<void> _setFavoriteState(
     String userId, Product product, bool favorite) async {
   var delta = 0;
   final favoriteResult = await FirebaseDatabase.instance
-      .ref('policiais/$userId/favorites/${product.id}')
+      .ref('users/$userId/favorites/${product.id}')
       .runTransaction((current) {
     final wasFavorite = current == true;
-    delta = wasFavorite == favorite ? 0 : favorite ? 1 : -1;
+    delta = wasFavorite == favorite
+        ? 0
+        : favorite
+            ? 1
+            : -1;
     return Transaction.success(favorite ? true : null);
   });
   if (!favoriteResult.committed || delta == 0) return;
@@ -3977,13 +4083,9 @@ class ProductDetailSheet extends StatelessWidget {
   final bool fullScreen;
 
   Future<void> _contact(BuildContext context) async {
-    Object? session;
-    try {
-      session = await Session.read();
-    } catch (_) {}
     if (!context.mounted) return;
     GuestIdentity? guest;
-    if (session == null) {
+    if (FirebaseAuth.instance.currentUser == null) {
       guest = await showAdaptiveModal<GuestIdentity>(
         context: context,
         backgroundColor: _paper,
@@ -3996,7 +4098,7 @@ class ProductDetailSheet extends StatelessWidget {
     if (rawPhone.isEmpty && product.ownerId.isNotEmpty) {
       try {
         final phoneSnapshot = await FirebaseDatabase.instance
-            .ref('policiais/${product.ownerId}/phone')
+            .ref('users/${product.ownerId}/phone')
             .get();
         rawPhone = phoneSnapshot.value?.toString() ?? '';
       } catch (_) {}

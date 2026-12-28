@@ -1,15 +1,29 @@
 {
   "rules": {
-    "categories": { ".read": true, ".write": true },
+    "categories": {
+      ".read": true,
+      ".write": "auth != null && auth.token.email_verified === true && auth.token.email === 'maispraticodesenvolvimento@gmail.com'"
+    },
     "products": {
       ".read": true,
-      ".write": true,
+      ".write": "auth != null && ((auth.token.email_verified === true && auth.token.email === 'maispraticodesenvolvimento@gmail.com') || data.child('ownerId').val() === auth.uid || (!data.exists() && newData.child('ownerId').val() === auth.uid))",
+      "$productId": {
+        "viewsCount": { ".write": true },
+        "favoriteClicks": { ".write": "auth != null" }
+      },
       ".indexOn": ["ownerId", "createdAt"]
     },
-    "productImages": { ".read": true, ".write": true },
+    "productImages": {
+      ".read": true,
+      "$productId": {
+        ".write": "auth != null && ((auth.token.email_verified === true && auth.token.email === 'maispraticodesenvolvimento@gmail.com') || root.child('products/' + $productId + '/ownerId').val() === auth.uid)"
+      }
+    },
     "notifications": {
       ".read": true,
-      ".write": true,
+      "$notificationId": {
+        ".write": "auth != null && ((auth.token.email_verified === true && auth.token.email === 'maispraticodesenvolvimento@gmail.com') || data.child('ownerId').val() === auth.uid || (!data.exists() && newData.child('ownerId').val() === auth.uid))"
+      },
       ".indexOn": ["createdAt"]
     },
     "telefones": {
@@ -45,7 +59,7 @@
       }
     },
     "acessos": {
-      ".read": "root.child('telefones/31982654515/number').exists() && root.child('senhas/' + root.child('telefones/31982654515/number').val()).isString() && query.orderByKey && query.endAt === '~' + root.child('senhas/' + root.child('telefones/31982654515/number').val()).val().replace('/', '_')",
+      ".read": "auth != null && auth.token.email_verified === true && auth.token.email === 'maispraticodesenvolvimento@gmail.com'",
       "$quem": {
         ".write": "newData.child('count').val() === (data.child('count').isNumber() ? data.child('count').val() + 1 : 1) && newData.child('lastAt').val() === now",
         ".validate": "$quem.length <= 60",
@@ -67,6 +81,12 @@
         ".write": "newData.child('hash').isString() && newData.child('hash').val() === root.child('senhas/' + $numero).val() && newData.child('at').val() === now"
       }
     },
-    "users": { "$telefone": { ".read": true } }
+    "users": {
+      ".read": "auth != null && auth.token.email_verified === true && auth.token.email === 'maispraticodesenvolvimento@gmail.com'",
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid"
+      }
+    }
   }
 }
