@@ -6,8 +6,8 @@
     },
     "products": {
       ".read": true,
-      ".write": "auth != null && ((auth.token.email_verified === true && auth.token.email === 'maispraticodesenvolvimento@gmail.com') || data.child('ownerId').val() === auth.uid || (!data.exists() && newData.child('ownerId').val() === auth.uid))",
       "$productId": {
+        ".write": "auth != null && ((auth.token.email_verified === true && auth.token.email === 'maispraticodesenvolvimento@gmail.com') || data.child('ownerId').val() === auth.uid || (!data.exists() && newData.child('ownerId').val() === auth.uid))",
         "viewsCount": { ".write": true },
         "favoriteClicks": { ".write": "auth != null" }
       },
@@ -66,6 +66,7 @@
         "count": { ".validate": "newData.isNumber()" },
         "lastAt": { ".validate": "newData.isNumber()" },
         "name": { ".validate": "newData.isString() && newData.val().length <= 60" },
+        "uid": { ".validate": "newData.isString() && newData.val().length <= 60" },
         "number": { ".validate": "newData.isString() && newData.val().length <= 10" },
         "ip": { ".validate": "newData.isString() && newData.val().length <= 45" },
         "$outro": { ".validate": false }

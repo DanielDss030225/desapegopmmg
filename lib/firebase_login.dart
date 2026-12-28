@@ -63,7 +63,14 @@ class _FirebaseLoginScreenState extends State<FirebaseLoginScreen> {
   Future<void> _finish(UserCredential credential) async {
     final user = credential.user;
     if (user == null) throw StateError('O Firebase não retornou a conta.');
-    await _saveAccount(user);
+    try {
+      await _saveAccount(user);
+    } catch (error) {
+      // Authentication already succeeded. A profile write failure must not be
+      // reported as a Google/email sign-in failure or strand the valid session.
+      debugPrint(
+          'Perfil autenticado não foi salvo no Realtime Database: $error');
+    }
     if (!mounted) return;
     await widget.onAuthenticated(user, widget.announce);
   }
@@ -82,8 +89,13 @@ class _FirebaseLoginScreenState extends State<FirebaseLoginScreen> {
           : await auth.signInWithEmailAndPassword(
               email: _email.text.trim(), password: _password.text);
       if (_registering) {
-        await credential.user?.updateDisplayName(_name.text.trim());
-        await credential.user?.sendEmailVerification();
+        try {
+          await credential.user?.updateDisplayName(_name.text.trim());
+          await credential.user?.sendEmailVerification();
+        } on FirebaseAuthException catch (error) {
+          debugPrint(
+              'Conta criada; atualização de perfil/verificação falhou: ${error.code}');
+        }
       }
       await _finish(credential);
     } on FirebaseAuthException catch (error) {

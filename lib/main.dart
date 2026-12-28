@@ -324,10 +324,15 @@ Future<void> _requestLogin(BuildContext context, String reason,
 
 Future<void> _enterFirebaseAccount(
     BuildContext context, User user, bool startAnnouncing) async {
-  final snapshot =
-      await FirebaseDatabase.instance.ref('users/${user.uid}').get();
-  final value = snapshot.value;
-  final data = value is Map ? value : const <String, Object?>{};
+  var data = const <String, Object?>{};
+  try {
+    final snapshot =
+        await FirebaseDatabase.instance.ref('users/${user.uid}').get();
+    final value = snapshot.value;
+    if (value is Map) data = Map<String, Object?>.from(value);
+  } catch (error) {
+    debugPrint('Perfil do Firebase Auth indisponível: $error');
+  }
   if (!context.mounted) return;
   unawaited(recordFirebaseAccess(user.uid,
       '${data['displayName'] ?? user.displayName ?? user.email ?? ''}'));
