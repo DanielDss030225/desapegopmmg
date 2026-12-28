@@ -13,7 +13,20 @@
           "package_name": "br.com.desapegopmmg.app"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "113957015395-s93rnfbae8373dnppg479i1rrd9maln5.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "br.com.desapegopmmg.app",
+            "certificate_hash": "4e6bb2ac0ab6ed7004dc8867e6d12440e449903e"
+          }
+        },
+        {
+          "client_id": "113957015395-p4qlc45dftncrkrmos6otisqtfu12o74.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyCmyRmgaLrS9JewNlltWeX88qeHubaNY0M"
@@ -21,7 +34,12 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "113957015395-p4qlc45dftncrkrmos6otisqtfu12o74.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
         }
       }
     }
