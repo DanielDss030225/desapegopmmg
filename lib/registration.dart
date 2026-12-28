@@ -115,16 +115,20 @@ class PoliceRegistry {
   /// Nulo se o número não está na lista. O que a pessoa editou (`displayName` e
   /// `unit`) vale mais que os dados originais (`1` e `3`).
   Future<PoliceUser?> load(String number, String phone) async {
-    final [listed, listedUnit, name, unit] = await Future.wait([
-      for (final field in ['1', '3', 'displayName', 'unit'])
+    final [listed, listedUnit, name, unit, registered] = await Future.wait([
+      for (final field in ['1', '3', 'displayName', 'unit', 'registered'])
         read('policiais/$number/$field')
     ]);
     final listedName = nameFrom(listed);
-    if (listedName.isEmpty) return null;
+    if (listedName.isEmpty && registered != true) return null;
     final edited = '${name ?? ''}'.trim();
     return PoliceUser(
         number: number,
-        name: edited.isEmpty ? listedName : edited,
+        name: edited.isEmpty
+            ? listedName.isEmpty
+                ? 'Policial $number'
+                : listedName
+            : edited,
         phone: phone,
         unit: '${unit ?? listedUnit ?? ''}'.trim());
   }

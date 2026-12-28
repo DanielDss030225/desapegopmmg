@@ -66,18 +66,40 @@ class ProductFeed<T> extends ChangeNotifier {
 
   /// Busca a próxima página. Depois de um erro, só repete com [retry].
   void loadMore({bool retry = false}) {
-    if (_disposed || _loading || !_hasMore || (_error != null && !retry)) {
+    if (_disposed ||
+        _loading ||
+        (!_hasMore && !retry) ||
+        (_error != null && !retry)) {
       return;
+    }
+    if (retry && _error != null) {
+      _Page<T>? failedPage;
+      for (final page in _pages) {
+        if (page.failed) failedPage = page;
+      }
+      if (failedPage != null) {
+        _loading = true;
+        _error = null;
+        _listenToPage(failedPage, retrying: true);
+        notifyListeners();
+        return;
+      }
     }
     _loading = true;
     _error = null;
-    final page = _Page<T>(pageSize);
+    final page = _Page<T>(pageSize, _oldest);
     _pages.add(page);
-    page.subscription = pageSource(_oldest, page.limit).listen(
+    _listenToPage(page);
+    notifyListeners();
+  }
+
+  void _listenToPage(_Page<T> page, {bool retrying = false}) {
+    page.failed = false;
+    page.retrying = retrying;
+    page.subscription = pageSource(page.before, page.limit).listen(
       (entries) => _onPage(page, entries),
       onError: (Object error) => _onError(page, error),
     );
-    notifyListeners();
   }
 
   void _onPage(_Page<T> page, List<FeedEntry<T>> entries) {
@@ -88,21 +110,19 @@ class ProductFeed<T> extends ChangeNotifier {
         : entries.reduce((a, b) => a.compareTo(b) < 0 ? a : b);
     final previous = page.entries;
     page.entries = entries;
-
-    if (previous == null) {
+    if (page.retrying) {
+      page.retrying = false;
       _loading = false;
-    } else {
+      _error = null;
+    }
+
+    if (previous != null) {
       for (final entry in previous.where((e) => !ids.contains(e.id))) {
-        // Quem sai da página foi empurrado por um registro novo se for mais
-        // antigo que todos os que ficaram; caso contrário, foi excluído.
-        final pushedOut = entries.length >= page.limit &&
-            last != null &&
-            entry.compareTo(last) < 0;
-        if (pushedOut) {
-          _watchItem(entry.id);
-        } else {
-          _entries.remove(entry.id);
-        }
+        // Não remove de imediato: onValue pode entregar um snapshot
+        // temporariamente incompleto durante a sincronização. O listener do
+        // registro confirma se ele foi realmente excluído ou só ficou fora
+        // deste recorte da página.
+        _watchItem(entry.id);
       }
     }
     for (final entry in entries) {
@@ -115,6 +135,8 @@ class ProductFeed<T> extends ChangeNotifier {
     // emission can leave hasMore=false forever, even after the full page
     // arrives. Keep the cursor fixed once a later page has been requested.
     if (_pages.isNotEmpty && identical(_pages.last, page)) {
+      _loading = false;
+      _error = null;
       _hasMore = entries.length >= page.limit;
       _oldest = last;
     }
@@ -124,11 +146,9 @@ class ProductFeed<T> extends ChangeNotifier {
   void _onError(_Page<T> page, Object error) {
     if (_disposed) return;
     page.subscription?.cancel();
-    if (page.entries == null) {
-      _pages.remove(page);
-      _loading = false;
-      _error = error;
-    }
+    page.failed = true;
+    _loading = false;
+    _error = error;
     notifyListeners();
   }
 
@@ -161,9 +181,12 @@ class ProductFeed<T> extends ChangeNotifier {
 }
 
 class _Page<T> {
-  _Page(this.limit);
+  _Page(this.limit, this.before);
   final int limit;
+  final FeedEntry<T>? before;
   StreamSubscription<List<FeedEntry<T>>>? subscription;
+  bool failed = false;
+  bool retrying = false;
 
   /// Nulo até a primeira resposta.
   List<FeedEntry<T>>? entries;

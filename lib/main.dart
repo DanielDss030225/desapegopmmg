@@ -1634,6 +1634,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
   bool _started = false;
   String _category = 'Todos';
   final Set<String> _favorites = {};
+  final Set<String> _favoriteBusy = {};
   StreamSubscription<DatabaseEvent>? _favoritesSubscription;
   StreamSubscription<DatabaseEvent>? _categoriesSubscription;
   List<String> _categories = const ['Todos'];
@@ -1723,6 +1724,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
   }
 
   Future<void> _toggleFavorite(Product product) async {
+    if (!_favoriteBusy.add(product.id)) return;
     final wasFavorite = _favorites.contains(product.id);
     setState(() {
       if (wasFavorite) {
@@ -1732,19 +1734,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
       }
     });
     try {
-      final favoriteRef = FirebaseDatabase.instance
-          .ref('policiais/${widget.userId}/favorites/${product.id}');
-      if (wasFavorite) {
-        await favoriteRef.remove();
-      } else {
-        await favoriteRef.set(true);
-      }
-      await FirebaseDatabase.instance
-          .ref('products/${product.id}/favoriteClicks')
-          .runTransaction((current) {
-        final count = (current as num?)?.toInt() ?? product.favoriteClicks;
-        return Transaction.success(count + 1);
-      });
+      await _setFavoriteState(widget.userId, product, !wasFavorite);
     } catch (_) {
       if (mounted) {
         setState(() {
@@ -1756,6 +1746,8 @@ class _CatalogScreenState extends State<CatalogScreen> {
         });
         _showBaseMessage(context, 'Não foi possível atualizar os favoritos.');
       }
+    } finally {
+      _favoriteBusy.remove(product.id);
     }
   }
 
@@ -1858,25 +1850,17 @@ class _CatalogScreenState extends State<CatalogScreen> {
                       const SizedBox(height: 20),
                       Padding(
                           padding: EdgeInsets.symmetric(horizontal: edge),
-                          child: Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text(
-                                    _category == 'Todos'
-                                        ? 'Anúncios recentes'
-                                        : _category,
-                                    style: const TextStyle(
-                                        fontSize: 22,
-                                        fontWeight: FontWeight.w800,
-                                        color: _ink)),
-                                if (loading)
-                                  const SkeletonBox(width: 56)
-                                else
-                                  // O "+" indica que ainda há anúncios a carregar.
-                                  Text(
-                                      '${filtered.length}${_feed.hasMore ? '+' : ''} itens',
-                                      style: const TextStyle(color: _muted))
-                              ])),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                                _category == 'Todos'
+                                    ? 'Anúncios recentes'
+                                    : _category,
+                                style: const TextStyle(
+                                    fontSize: 22,
+                                    fontWeight: FontWeight.w800,
+                                    color: _ink)),
+                          )),
                       const SizedBox(height: 12),
                     ])),
               ),
@@ -1896,42 +1880,56 @@ class _CatalogScreenState extends State<CatalogScreen> {
                                 : 'Nenhum anúncio encontrado.',
                             textAlign: TextAlign.center,
                             style: const TextStyle(color: _muted)))),
-              if (!loading && (filtered.isNotEmpty || hasMore))
+              if (!loading && (filtered.isNotEmpty || hasMore || failed))
                 SliverToBoxAdapter(
                   child: Padding(
                     padding: EdgeInsets.fromLTRB(sidePadding(context, 16), 0,
                         sidePadding(context, 16), 22),
-                    child: LazyMasonryGrid(
-                      itemCount: filtered.length,
-                      hasMore: hasMore,
-                      onLoadMore: _feed.loadMore,
-                      resetKey: (_category, widget.query),
-                      itemBuilder: (i) {
-                        final p = filtered[i];
-                        return ProductCard(
-                          key: ValueKey(p.id),
-                          product: p,
-                          favorite: _favorites.contains(p.id),
-                          onTap: () => _showProduct(context, p),
-                          // O visitante não tem favoritos.
-                          onFavorite: widget.userId.isEmpty
-                              ? null
-                              : () => _toggleFavorite(p),
-                        );
-                      },
-                    ),
+                    child: Column(children: [
+                      LazyMasonryGrid(
+                        itemCount: filtered.length,
+                        hasMore: hasMore,
+                        onLoadMore: _feed.loadMore,
+                        resetKey: (_category, widget.query),
+                        itemBuilder: (i) {
+                          final p = filtered[i];
+                          return ProductCard(
+                            key: ValueKey(p.id),
+                            product: p,
+                            favorite: _favorites.contains(p.id),
+                            onTap: () => _showProduct(context, p),
+                            // O visitante não tem favoritos.
+                            onFavorite: widget.userId.isEmpty
+                                ? null
+                                : () => _toggleFavorite(p),
+                          );
+                        },
+                      ),
+                      if (_feed.hasMore || failed)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 12),
+                          child: OutlinedButton.icon(
+                            onPressed: _feed.loading
+                                ? null
+                                : () => _feed.loadMore(retry: failed),
+                            icon: _feed.loading
+                                ? const SizedBox.square(
+                                    dimension: 18,
+                                    child: CircularProgressIndicator(
+                                        strokeWidth: 2))
+                                : Icon(failed
+                                    ? Icons.refresh
+                                    : Icons.expand_more),
+                            label: Text(failed
+                                ? 'Tentar novamente'
+                                : _feed.loading
+                                    ? 'Carregando anúncios...'
+                                    : 'Carregar mais anúncios'),
+                          ),
+                        ),
+                    ]),
                   ),
                 ),
-              if (failed)
-                SliverToBoxAdapter(
-                    child: Padding(
-                        padding: const EdgeInsets.all(20),
-                        child: Column(children: [
-                          const Text('Não foi possível carregar os anúncios.'),
-                          TextButton(
-                              onPressed: () => _feed.loadMore(retry: true),
-                              child: const Text('Tentar novamente')),
-                        ]))),
             ]);
           },
         ),
@@ -2701,15 +2699,7 @@ class FavoritesScreen extends StatelessWidget {
   final String userId;
 
   Future<void> _removeFavorite(Product product) async {
-    await FirebaseDatabase.instance
-        .ref('policiais/$userId/favorites/${product.id}')
-        .remove();
-    await FirebaseDatabase.instance
-        .ref('products/${product.id}/favoriteClicks')
-        .runTransaction((current) {
-      final currentCount = (current as num?)?.toInt() ?? product.favoriteClicks;
-      return Transaction.success(currentCount + 1);
-    });
+    await _setFavoriteState(userId, product, false);
   }
 
   Future<void> _openProduct(BuildContext context, Product product) async {
@@ -2910,9 +2900,69 @@ class ProfileAvatarState extends State<ProfileAvatar> {
       );
 }
 
-class AdminScreen extends StatelessWidget {
+class AdminScreen extends StatefulWidget {
   const AdminScreen({required this.userPhone, super.key});
   final String userPhone;
+
+  @override
+  State<AdminScreen> createState() => _AdminScreenState();
+}
+
+class _AdminScreenState extends State<AdminScreen> {
+  final Set<String> _selectedProductIds = {};
+
+  Future<void> _registerPolice() async {
+    await showAdaptiveModal<bool>(
+      context: context,
+      backgroundColor: _paper,
+      builder: (_) => const AdminPoliceFormSheet(),
+    );
+  }
+
+  Future<void> _shareSelectedProducts(List<Product> products) async {
+    final selected = products
+        .where((product) => _selectedProductIds.contains(product.id))
+        .toList();
+    if (selected.isEmpty) return;
+    final accessLink = Uri.base.hasAuthority ? Uri.base.origin : '';
+    final noun = selected.length == 1 ? 'O produto' : 'Os produtos';
+    final message = [
+      'Olá! $noun abaixo ${selected.length == 1 ? 'já foi cadastrado' : 'já foram cadastrados'} no Desapego PMMG:',
+      '',
+      for (final product in selected)
+        '• ${product.title} (${product.isBuying ? 'Comprando' : 'Vendendo'})',
+      '',
+      if (accessLink.isNotEmpty) 'Confira no sistema: $accessLink',
+    ].join('\n');
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Mensagem para o WhatsApp'),
+        content: SelectableText(message),
+        actions: [
+          TextButton.icon(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: message));
+              if (dialogContext.mounted) Navigator.pop(dialogContext);
+              if (mounted) _showBaseMessage(context, 'Mensagem copiada.');
+            },
+            icon: const Icon(Icons.copy_outlined),
+            label: const Text('Copiar mensagem'),
+          ),
+          FilledButton.icon(
+            onPressed: () async {
+              Navigator.pop(dialogContext);
+              final uri = Uri.parse(
+                  'https://wa.me/?text=${Uri.encodeComponent(message)}');
+              await _openLink(context, uri);
+            },
+            icon: const Icon(Icons.chat_outlined),
+            label: const Text('Abrir WhatsApp'),
+          ),
+        ],
+      ),
+    );
+  }
 
   Future<void> _deleteProduct(BuildContext context, Product product) async {
     final confirmed = await showDialog<bool>(
@@ -2944,7 +2994,7 @@ class AdminScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (onlyDigits(userPhone) != adminPhone) {
+    if (onlyDigits(widget.userPhone) != adminPhone) {
       return const Scaffold(
           body: Center(child: Text('Acesso não autorizado.')));
     }
@@ -2994,6 +3044,14 @@ class AdminScreen extends StatelessWidget {
                 const SizedBox(height: 24),
                 const AdminCategoriesPanel(),
                 const SizedBox(height: 24),
+                OutlinedButton.icon(
+                  onPressed: _registerPolice,
+                  icon: const Icon(Icons.person_add_alt_1_outlined),
+                  label: const Text('Cadastrar policial'),
+                  style: OutlinedButton.styleFrom(
+                      minimumSize: const Size.fromHeight(48)),
+                ),
+                const SizedBox(height: 10),
                 FilledButton.icon(
                   onPressed: () => showAdaptiveModal<bool>(
                     context: context,
@@ -3036,6 +3094,16 @@ class AdminScreen extends StatelessWidget {
                         fontSize: 20,
                         fontWeight: FontWeight.w800)),
                 const SizedBox(height: 8),
+                if (_selectedProductIds.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: FilledButton.icon(
+                      onPressed: () => _shareSelectedProducts(products),
+                      icon: const Icon(Icons.chat_outlined),
+                      label: Text(
+                          'Gerar mensagem para WhatsApp (${_selectedProductIds.length})'),
+                    ),
+                  ),
                 if (productsLoading) const ListSkeleton(),
                 if (!productsLoading && products.isEmpty)
                   const Text('Nenhum anúncio publicado.',
@@ -3043,10 +3111,16 @@ class AdminScreen extends StatelessWidget {
                 ...products.map((product) => Card(
                       color: _cardBg,
                       child: ListTile(
-                        leading: SizedBox(
-                            width: 48,
-                            height: 48,
-                            child: ProductImage(product: product)),
+                        leading: Checkbox(
+                          value: _selectedProductIds.contains(product.id),
+                          onChanged: (selected) => setState(() {
+                            if (selected == true) {
+                              _selectedProductIds.add(product.id);
+                            } else {
+                              _selectedProductIds.remove(product.id);
+                            }
+                          }),
+                        ),
                         title: Text(product.title,
                             maxLines: 1, overflow: TextOverflow.ellipsis),
                         subtitle: Text(
@@ -3107,6 +3181,152 @@ class AdminCategoriesPanel extends StatefulWidget {
   const AdminCategoriesPanel({super.key});
   @override
   State<AdminCategoriesPanel> createState() => _AdminCategoriesPanelState();
+}
+
+class AdminPoliceFormSheet extends StatefulWidget {
+  const AdminPoliceFormSheet({super.key});
+
+  @override
+  State<AdminPoliceFormSheet> createState() => _AdminPoliceFormSheetState();
+}
+
+class _AdminPoliceFormSheetState extends State<AdminPoliceFormSheet> {
+  final _number = TextEditingController();
+  final _name = TextEditingController();
+  final _unit = TextEditingController();
+  final _phone = TextEditingController();
+  bool _saving = false;
+
+  @override
+  void dispose() {
+    _number.dispose();
+    _name.dispose();
+    _unit.dispose();
+    _phone.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    final number = onlyDigits(_number.text);
+    final name = _name.text.trim().replaceAll(RegExp(r'\s+'), ' ');
+    final unit = _unit.text.trim();
+    final phone = onlyDigits(_phone.text);
+    if (number.isEmpty) {
+      _showBaseMessage(context, 'Informe o número PM.');
+      return;
+    }
+    if (phone.isNotEmpty && phone.length != 10 && phone.length != 11) {
+      _showBaseMessage(context, 'Confira o telefone informado.');
+      return;
+    }
+    setState(() => _saving = true);
+    try {
+      final database = FirebaseDatabase.instance.ref();
+      final record = database.child('policiais/$number');
+      if ((await record.get()).exists) {
+        if (mounted) _showBaseMessage(context, 'Este número PM já está cadastrado.');
+        return;
+      }
+      if (phone.isNotEmpty &&
+          (await database.child('telefones/$phone').get()).exists) {
+        if (mounted) _showBaseMessage(context, 'Este telefone já está vinculado.');
+        return;
+      }
+      final displayName = name.isEmpty ? 'Policial $number' : name;
+      await database.update({
+        'policiais/$number/number': number,
+        'policiais/$number/registered': true,
+        if (phone.isNotEmpty)
+          'policiais/$number/createdAt': ServerValue.timestamp,
+        if (name.isNotEmpty) 'policiais/$number/displayName': name,
+        if (unit.isNotEmpty) 'policiais/$number/unit': unit,
+        if (phone.isNotEmpty) ...{
+          'policiais/$number/phone': phone,
+          'telefones/$phone': {'number': number, 'name': displayName},
+        },
+      });
+      if (mounted) Navigator.pop(context, true);
+    } catch (_) {
+      if (mounted) _showBaseMessage(context, 'Não foi possível cadastrar o policial.');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: EdgeInsets.fromLTRB(
+            22, 14, 22, MediaQuery.viewInsetsOf(context).bottom + 22),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(children: [
+                const Expanded(
+                    child: Text('Cadastrar policial',
+                        style: TextStyle(
+                            color: _ink,
+                            fontSize: 23,
+                            fontWeight: FontWeight.w800))),
+                IconButton(
+                    tooltip: 'Fechar',
+                    onPressed: _saving ? null : () => Navigator.pop(context),
+                    icon: const Icon(Icons.close)),
+              ]),
+              const Text('Somente o número PM é obrigatório.',
+                  style: TextStyle(color: _muted)),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _number,
+                enabled: !_saving,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: const InputDecoration(
+                    labelText: 'Número PM *',
+                    prefixIcon: Icon(Icons.badge_outlined)),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _name,
+                enabled: !_saving,
+                textCapitalization: TextCapitalization.words,
+                decoration: const InputDecoration(
+                    labelText: 'Nome completo (opcional)',
+                    prefixIcon: Icon(Icons.person_outline)),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _unit,
+                enabled: !_saving,
+                decoration: const InputDecoration(
+                    labelText: 'Unidade (opcional)',
+                    prefixIcon: Icon(Icons.shield_outlined)),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _phone,
+                enabled: !_saving,
+                keyboardType: TextInputType.phone,
+                inputFormatters: [BrazilianPhoneInputFormatter()],
+                decoration: const InputDecoration(
+                    labelText: 'Telefone (opcional)',
+                    prefixIcon: Icon(Icons.phone_outlined)),
+              ),
+              const SizedBox(height: 18),
+              FilledButton(
+                onPressed: _saving ? null : _save,
+                style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(50)),
+                child: _saving
+                    ? const CircularProgressIndicator(color: Colors.white)
+                    : const Text('Cadastrar policial'),
+              ),
+            ],
+          ),
+        ),
+      );
 }
 
 class _AdminCategoriesPanelState extends State<AdminCategoriesPanel> {
@@ -3352,7 +3572,6 @@ class Product {
 }
 
 Future<void> _showProductSheet(BuildContext context, Product product) {
-  unawaited(_incrementProductView(product));
   if (isWideLayout(context)) {
     return showDialog<void>(
       context: context,
@@ -3360,7 +3579,7 @@ Future<void> _showProductSheet(BuildContext context, Product product) {
         backgroundColor: _paper,
         child: ProductDetailSheet(product: product, fullScreen: true),
       ),
-    );
+    ).whenComplete(() => unawaited(_incrementProductView(product)));
   }
   return showAdaptiveModal<void>(
     context: context,
@@ -3368,7 +3587,7 @@ Future<void> _showProductSheet(BuildContext context, Product product) {
     backgroundColor: Colors.transparent,
     elevation: 0,
     builder: (_) => ProductDetailSheet(product: product),
-  );
+  ).whenComplete(() => unawaited(_incrementProductView(product)));
 }
 
 Future<void> _openLink(BuildContext context, Uri uri) async {
@@ -3390,6 +3609,27 @@ Future<void> _incrementProductView(Product product) async {
       return Transaction.success(count + 1);
     });
   } catch (_) {}
+}
+
+/// Persiste o estado único de favorito e altera o total somente quando o
+/// estado realmente mudou. A transação na chave do usuário evita duplicatas.
+Future<void> _setFavoriteState(
+    String userId, Product product, bool favorite) async {
+  var delta = 0;
+  final favoriteResult = await FirebaseDatabase.instance
+      .ref('policiais/$userId/favorites/${product.id}')
+      .runTransaction((current) {
+    final wasFavorite = current == true;
+    delta = wasFavorite == favorite ? 0 : favorite ? 1 : -1;
+    return Transaction.success(favorite ? true : null);
+  });
+  if (!favoriteResult.committed || delta == 0) return;
+  await FirebaseDatabase.instance
+      .ref('products/${product.id}/favoriteClicks')
+      .runTransaction((current) {
+    final count = (current as num?)?.toInt() ?? product.favoriteClicks;
+    return Transaction.success((count + delta).clamp(0, 0x7fffffff));
+  });
 }
 
 List<Product> _productsFrom(DataSnapshot snap) =>
