@@ -3009,7 +3009,13 @@ class _AdminScreenState extends State<AdminScreen> {
             final productsLoading = _isLoading(productEvent);
             final usersLoading = _isLoading(userEvent);
             final products = productEvent.hasData
-                ? _productsFrom(productEvent.data!.snapshot)
+                ? (_productsFrom(productEvent.data!.snapshot)
+                  ..sort((a, b) {
+                    final byDate = b.createdAt.compareTo(a.createdAt);
+                    // Desempate fixo para anúncios publicados no mesmo
+                    // milissegundo: a seleção não altera a ordem da lista.
+                    return byDate != 0 ? byDate : b.id.compareTo(a.id);
+                  }))
                 : <Product>[];
             final users = userEvent.hasData
                 ? userEvent.data!.snapshot.children
