@@ -1736,6 +1736,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
   final _scroll = ScrollController();
   final _feed = _createProductFeed();
   bool _started = false;
+  int _manualLoadMoreRequest = 0;
   String _category = 'Todos';
   final Set<String> _favorites = {};
   final Set<String> _favoriteBusy = {};
@@ -1995,6 +1996,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
                       itemCount: filtered.length,
                       hasMore: hasMore,
                       onLoadMore: _feed.loadMore,
+                      loadMoreRequest: _manualLoadMoreRequest,
                       resetKey: (_category, widget.query),
                       itemBuilder: (i) {
                         final p = filtered[i];
@@ -2023,7 +2025,10 @@ class _CatalogScreenState extends State<CatalogScreen> {
                     child: OutlinedButton.icon(
                       onPressed: _feed.loading
                           ? null
-                          : () => _feed.loadMore(retry: failed),
+                          : () {
+                              setState(() => _manualLoadMoreRequest++);
+                              _feed.loadMore(retry: failed);
+                            },
                       icon: _feed.loading
                           ? const SizedBox.square(
                               dimension: 18,

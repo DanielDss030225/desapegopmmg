@@ -12,6 +12,7 @@ class LazyMasonryGrid extends StatefulWidget {
       required this.itemBuilder,
       this.hasMore = false,
       this.onLoadMore,
+      this.loadMoreRequest = 0,
       this.resetKey,
       super.key});
   final int itemCount;
@@ -20,6 +21,8 @@ class LazyMasonryGrid extends StatefulWidget {
   /// Há itens ainda não buscados no banco.
   final bool hasMore;
   final VoidCallback? onLoadMore;
+  /// Incrementado pelo botão fixo para revelar a próxima página da grade.
+  final int loadMoreRequest;
 
   /// Ao mudar (troca de filtro, por exemplo), volta a mostrar só os primeiros.
   final Object? resetKey;
@@ -51,7 +54,11 @@ class _LazyMasonryGridState extends State<LazyMasonryGrid> {
   @override
   void didUpdateWidget(covariant LazyMasonryGrid oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.resetKey != widget.resetKey) _visible = _pageSize;
+    if (oldWidget.resetKey != widget.resetKey) {
+      _visible = _pageSize;
+    } else if (oldWidget.loadMoreRequest != widget.loadMoreRequest) {
+      _visible += _pageSize;
+    }
   }
 
   @override
