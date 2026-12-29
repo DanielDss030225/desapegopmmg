@@ -1877,7 +1877,9 @@ class _CatalogScreenState extends State<CatalogScreen> {
             }).toList();
             // No celular, as categorias rolam de uma borda à outra da tela.
             final edge = isWideLayout(context) ? 0.0 : 20.0;
-            return CustomScrollView(controller: _scroll, slivers: [
+            return Column(children: [
+              Expanded(
+                child: CustomScrollView(controller: _scroll, slivers: [
               SliverPadding(
                 padding: EdgeInsets.fromLTRB(
                     sidePadding(context, 0), 14, sidePadding(context, 0), 10),
@@ -1989,48 +1991,50 @@ class _CatalogScreenState extends State<CatalogScreen> {
                   child: Padding(
                     padding: EdgeInsets.fromLTRB(sidePadding(context, 16), 0,
                         sidePadding(context, 16), 22),
-                    child: Column(children: [
-                      LazyMasonryGrid(
-                        itemCount: filtered.length,
-                        hasMore: hasMore,
-                        onLoadMore: _feed.loadMore,
-                        resetKey: (_category, widget.query),
-                        itemBuilder: (i) {
-                          final p = filtered[i];
-                          return ProductCard(
-                            key: ValueKey(p.id),
-                            product: p,
-                            favorite: _favorites.contains(p.id),
-                            onTap: () => _showProduct(context, p),
-                            // O visitante não tem favoritos.
-                            onFavorite: widget.userId.isEmpty
-                                ? null
-                                : () => _toggleFavorite(p),
-                          );
-                        },
-                      ),
-                      if (_feed.hasMore || failed)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 12),
-                          child: OutlinedButton.icon(
-                            onPressed: _feed.loading
-                                ? null
-                                : () => _feed.loadMore(retry: failed),
-                            icon: _feed.loading
-                                ? const SizedBox.square(
-                                    dimension: 18,
-                                    child: CircularProgressIndicator(
-                                        strokeWidth: 2))
-                                : Icon(
-                                    failed ? Icons.refresh : Icons.expand_more),
-                            label: Text(failed
-                                ? 'Tentar novamente'
-                                : _feed.loading
-                                    ? 'Carregando anúncios...'
-                                    : 'Carregar mais anúncios'),
-                          ),
-                        ),
-                    ]),
+                    child: LazyMasonryGrid(
+                      itemCount: filtered.length,
+                      hasMore: hasMore,
+                      onLoadMore: _feed.loadMore,
+                      resetKey: (_category, widget.query),
+                      itemBuilder: (i) {
+                        final p = filtered[i];
+                        return ProductCard(
+                          key: ValueKey(p.id),
+                          product: p,
+                          favorite: _favorites.contains(p.id),
+                          onTap: () => _showProduct(context, p),
+                          // O visitante não tem favoritos.
+                          onFavorite: widget.userId.isEmpty
+                              ? null
+                              : () => _toggleFavorite(p),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+                ]),
+              ),
+              if (_feed.hasMore || failed)
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                      sidePadding(context, 16), 8, sidePadding(context, 16), 8),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: _feed.loading
+                          ? null
+                          : () => _feed.loadMore(retry: failed),
+                      icon: _feed.loading
+                          ? const SizedBox.square(
+                              dimension: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2))
+                          : Icon(failed ? Icons.refresh : Icons.expand_more),
+                      label: Text(failed
+                          ? 'Tentar novamente'
+                          : _feed.loading
+                              ? 'Carregando anúncios...'
+                              : 'Carregar mais anúncios'),
+                    ),
                   ),
                 ),
             ]);
@@ -2660,6 +2664,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     product: p,
                     onTap: () => _showProductSheet(context, p),
                     onMarkSold: () => _toggleProductSold(context, p),
+                    onDelete: FirebaseAuth.instance.currentUser?.uid ==
+                            widget.userId
+                        ? () => _deleteOwnedProduct(context, p, widget.userId)
+                        : null,
                     onEdit: () => showAdaptiveModal<bool>(
                       context: context,
                       backgroundColor: _paper,
@@ -3830,6 +3838,52 @@ Future<void> _toggleProductSold(BuildContext context, Product product) async {
   }
 }
 
+Future<void> _deleteOwnedProduct(
+    BuildContext context, Product product, String userId) async {
+  if (FirebaseAuth.instance.currentUser?.uid != userId ||
+      product.ownerId != userId) {
+    _showBaseMessage(context, 'Você só pode remover seus próprios anúncios.');
+    return;
+  }
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: const Text('Remover anúncio?'),
+      content: Text('“${product.title}” será removido permanentemente.'),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext, false),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(dialogContext, true),
+          style: FilledButton.styleFrom(backgroundColor: _coral),
+          child: const Text('Remover'),
+        ),
+      ],
+    ),
+  );
+  if (confirmed != true) return;
+  try {
+    await FirebaseDatabase.instance.ref().update({
+      'products/${product.id}': null,
+      'productImages/${product.id}': null,
+      'notifications/${product.id}': null,
+    });
+    if (product.videoStoragePath.isNotEmpty) {
+      try {
+        final storage = await _videosStorage();
+        await storage.ref(product.videoStoragePath).delete();
+      } catch (_) {}
+    }
+    if (context.mounted) _showBaseMessage(context, 'Anúncio removido.');
+  } catch (_) {
+    if (context.mounted) {
+      _showBaseMessage(context, 'Não foi possível remover o anúncio.');
+    }
+  }
+}
+
 String _productPriceLabel(Product product, {bool showCents = false}) {
   if (product.isFree) return 'Grátis';
   if (product.priceNegotiable) return 'A combinar';
@@ -3922,6 +3976,7 @@ class ProductCard extends StatelessWidget {
       this.favorite = false,
       this.onFavorite,
       this.onEdit,
+      this.onDelete,
       this.onMarkSold,
       super.key});
   final Product product;
@@ -3933,6 +3988,7 @@ class ProductCard extends StatelessWidget {
 
   /// Nos anúncios do próprio usuário, mostra o lápis no lugar do coração.
   final VoidCallback? onEdit;
+  final VoidCallback? onDelete;
   final VoidCallback? onMarkSold;
   @override
   Widget build(BuildContext context) => InkWell(
@@ -3989,24 +4045,37 @@ class ProductCard extends StatelessWidget {
                           letterSpacing: .7)),
                 ),
               ),
-              if (onEdit != null || onFavorite != null)
+              if (onEdit != null || onFavorite != null || onDelete != null)
                 Positioned(
                     top: 8,
                     right: 8,
-                    child: IconButton.filled(
-                        tooltip: onEdit != null ? 'Editar anúncio' : null,
-                        onPressed: onEdit ?? onFavorite,
-                        style: IconButton.styleFrom(
-                            backgroundColor: Colors.white.withOpacity(.92),
-                            foregroundColor: onEdit != null ? _teal : _coral,
-                            minimumSize: const Size(38, 38)),
-                        icon: Icon(
-                            onEdit != null
-                                ? Icons.edit_outlined
-                                : favorite
-                                    ? Icons.favorite
-                                    : Icons.favorite_border,
-                            size: 20)))
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      if (onEdit != null || onFavorite != null)
+                        IconButton.filled(
+                            tooltip: onEdit != null ? 'Editar anúncio' : null,
+                            onPressed: onEdit ?? onFavorite,
+                            style: IconButton.styleFrom(
+                                backgroundColor: Colors.white.withOpacity(.92),
+                                foregroundColor:
+                                    onEdit != null ? _teal : _coral,
+                                minimumSize: const Size(38, 38)),
+                            icon: Icon(
+                                onEdit != null
+                                    ? Icons.edit_outlined
+                                    : favorite
+                                        ? Icons.favorite
+                                        : Icons.favorite_border,
+                                size: 20)),
+                      if (onDelete != null)
+                        IconButton.filled(
+                            tooltip: 'Remover anúncio',
+                            onPressed: onDelete,
+                            style: IconButton.styleFrom(
+                                backgroundColor: Colors.white.withOpacity(.92),
+                                foregroundColor: _coral,
+                                minimumSize: const Size(38, 38)),
+                            icon: const Icon(Icons.delete_outline, size: 20)),
+                    ]))
             ]),
             Padding(
                 padding: const EdgeInsets.fromLTRB(11, 10, 11, 12),
