@@ -45,7 +45,7 @@ class _FirebaseLoginScreenState extends State<FirebaseLoginScreen> {
 
   Future<void> _saveAccount(User user) async {
     final ref = FirebaseDatabase.instance.ref('users/${user.uid}');
-    final snapshot = await ref.get();
+    final snapshot = await ref.get().timeout(const Duration(seconds: 4));
     final savedName = snapshot.child('displayName').value;
     final name = '${savedName ?? ''}'.trim().isNotEmpty
         ? '${savedName ?? ''}'.trim()
@@ -57,21 +57,27 @@ class _FirebaseLoginScreenState extends State<FirebaseLoginScreen> {
       'displayName': name,
       'photoUrl': user.photoURL ?? '',
       if (!snapshot.exists) 'createdAt': ServerValue.timestamp,
-    });
+    }).timeout(const Duration(seconds: 4));
+  }
+
+  Future<void> _saveAccountBestEffort(User user) async {
+    try {
+      await _saveAccount(user);
+    } catch (error) {
+      debugPrint(
+          'Perfil autenticado não foi salvo no Realtime Database: $error');
+    }
   }
 
   Future<void> _finish(UserCredential credential) async {
     final user = credential.user;
     if (user == null) throw StateError('O Firebase não retornou a conta.');
-    try {
-      await _saveAccount(user);
-    } catch (error) {
-      // Authentication already succeeded. A profile write failure must not be
-      // reported as a Google/email sign-in failure or strand the valid session.
-      debugPrint(
-          'Perfil autenticado não foi salvo no Realtime Database: $error');
-    }
-    if (!mounted) return;
+    // A gravação do perfil não pode bloquear a navegação depois que o Firebase
+    // Auth já confirmou a conta.
+    unawaited(_saveAccountBestEffort(user));
+    // A authStateChanges do Firebase pode reconstruir a árvore que abriu esta
+    // tela. O callback usa o Navigator raiz e precisa concluir a navegação
+    // mesmo que este formulário já tenha sido removido.
     await widget.onAuthenticated(user, widget.announce);
   }
 

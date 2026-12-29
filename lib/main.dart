@@ -41,6 +41,7 @@ const _databaseUrl = String.fromEnvironment(
 );
 final _recordedFirebaseSessions = <String>{};
 bool _guestAccessRecorded = false;
+final _appNavigatorKey = GlobalKey<NavigatorState>();
 const _adminEmail = String.fromEnvironment(
   'ADMIN_EMAIL',
   defaultValue: 'maispraticodesenvolvimento@gmail.com',
@@ -239,6 +240,7 @@ class DesapegoApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
+        navigatorKey: _appNavigatorKey,
         title: 'Desapego PMMG',
         debugShowCheckedModeBanner: false,
         theme: ThemeData(
@@ -319,24 +321,25 @@ Future<void> _requestLogin(BuildContext context, String reason,
               reason: reason,
               announce: announce,
               onAuthenticated: (user, startAnnouncing) =>
-                  _enterFirebaseAccount(context, user, startAnnouncing),
+                  _enterFirebaseAccount(user, startAnnouncing),
             )));
 
 Future<void> _enterFirebaseAccount(
-    BuildContext context, User user, bool startAnnouncing) async {
+    User user, bool startAnnouncing) async {
   var data = const <String, Object?>{};
   try {
-    final snapshot =
-        await FirebaseDatabase.instance.ref('users/${user.uid}').get();
+    final snapshot = await FirebaseDatabase.instance
+        .ref('users/${user.uid}')
+        .get()
+        .timeout(const Duration(seconds: 3));
     final value = snapshot.value;
     if (value is Map) data = Map<String, Object?>.from(value);
   } catch (error) {
     debugPrint('Perfil do Firebase Auth indisponível: $error');
   }
-  if (!context.mounted) return;
   unawaited(recordFirebaseAccess(user.uid,
       '${data['displayName'] ?? user.displayName ?? user.email ?? ''}'));
-  Navigator.of(context).pushAndRemoveUntil(
+  _appNavigatorKey.currentState?.pushAndRemoveUntil(
     MaterialPageRoute(
       builder: (_) => MainShell(
         userId: user.uid,
@@ -1736,7 +1739,6 @@ class _CatalogScreenState extends State<CatalogScreen> {
   final _scroll = ScrollController();
   final _feed = _createProductFeed();
   bool _started = false;
-  int _manualLoadMoreRequest = 0;
   String _category = 'Todos';
   final Set<String> _favorites = {};
   final Set<String> _favoriteBusy = {};
@@ -1860,6 +1862,18 @@ class _CatalogScreenState extends State<CatalogScreen> {
     return _showProductSheet(context, product);
   }
 
+  bool _retryFeedWhenScrolled(ScrollNotification notification) {
+    if (notification is ScrollEndNotification &&
+        notification.depth == 0 &&
+        notification.metrics.axis == Axis.vertical &&
+        notification.metrics.extentAfter <= 500 &&
+        _feed.error != null &&
+        !_feed.loading) {
+      _feed.loadMore(retry: true);
+    }
+    return false;
+  }
+
   @override
   Widget build(BuildContext context) => SafeArea(
         child: ListenableBuilder(
@@ -1878,9 +1892,12 @@ class _CatalogScreenState extends State<CatalogScreen> {
             }).toList();
             // No celular, as categorias rolam de uma borda à outra da tela.
             final edge = isWideLayout(context) ? 0.0 : 20.0;
-            return Column(children: [
-              Expanded(
-                child: CustomScrollView(controller: _scroll, slivers: [
+            return NotificationListener<ScrollNotification>(
+                onNotification: _retryFeedWhenScrolled,
+                child: CustomScrollView(
+                    controller: _scroll,
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    slivers: [
               SliverPadding(
                 padding: EdgeInsets.fromLTRB(
                     sidePadding(context, 0), 14, sidePadding(context, 0), 10),
@@ -1996,7 +2013,6 @@ class _CatalogScreenState extends State<CatalogScreen> {
                       itemCount: filtered.length,
                       hasMore: hasMore,
                       onLoadMore: _feed.loadMore,
-                      loadMoreRequest: _manualLoadMoreRequest,
                       resetKey: (_category, widget.query),
                       itemBuilder: (i) {
                         final p = filtered[i];
@@ -2014,35 +2030,19 @@ class _CatalogScreenState extends State<CatalogScreen> {
                     ),
                   ),
                 ),
-                ]),
-              ),
-              if (_feed.hasMore || failed)
-                Padding(
-                  padding: EdgeInsets.fromLTRB(
-                      sidePadding(context, 16), 8, sidePadding(context, 16), 8),
-                  child: SizedBox(
-                    width: double.infinity,
-                    child: OutlinedButton.icon(
-                      onPressed: _feed.loading
-                          ? null
-                          : () {
-                              setState(() => _manualLoadMoreRequest++);
-                              _feed.loadMore(retry: failed);
-                            },
-                      icon: _feed.loading
-                          ? const SizedBox.square(
-                              dimension: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2))
-                          : Icon(failed ? Icons.refresh : Icons.expand_more),
-                      label: Text(failed
-                          ? 'Tentar novamente'
-                          : _feed.loading
-                              ? 'Carregando anúncios...'
-                              : 'Carregar mais anúncios'),
+              if (failed)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                        sidePadding(context, 16), 0, sidePadding(context, 16), 24),
+                    child: const Text(
+                      'Não foi possível carregar mais anúncios. Role até o final para tentar novamente.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: _muted),
                     ),
                   ),
                 ),
-            ]);
+                ]));
           },
         ),
       );
