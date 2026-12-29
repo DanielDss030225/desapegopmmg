@@ -3774,16 +3774,23 @@ FeedEntry<Product> _feedEntryFrom(DataSnapshot child) {
 }
 
 /// Anúncios do mais recente ao mais antigo, buscados aos poucos.
+/// Os [limit] anúncios mais recentes, anteriores a [before] se informado.
+///
+/// Não usa `endBefore`: o servidor conta o próprio [before] no limite e ele é
+/// descartado depois. Toda página vinha com um item a menos, e o app entendia
+/// que a lista tinha acabado. Aqui pedimos um a mais e o tiramos nós mesmos.
+Stream<List<FeedEntry<Product>>> productsPage(
+    FeedEntry<Product>? before, int limit) {
+  Query query =
+      FirebaseDatabase.instance.ref('products').orderByChild('createdAt');
+  if (before != null) query = query.endAt(before.createdAt, key: before.id);
+  return query.limitToLast(before == null ? limit : limit + 1).onValue.map(
+      (event) => pageBefore(before,
+          event.snapshot.children.map(_feedEntryFrom).toList()));
+}
+
 ProductFeed<Product> _createProductFeed() => ProductFeed<Product>(
-      pageSource: (before, limit) {
-        Query query =
-            FirebaseDatabase.instance.ref('products').orderByChild('createdAt');
-        if (before != null) {
-          query = query.endBefore(before.createdAt, key: before.id);
-        }
-        return query.limitToLast(limit).onValue.map(
-            (event) => event.snapshot.children.map(_feedEntryFrom).toList());
-      },
+      pageSource: productsPage,
       itemSource: (id) => FirebaseDatabase.instance
           .ref('products/$id')
           .onValue

@@ -258,6 +258,33 @@ void main() {
     feed.dispose();
   });
 
+  test('página pedida até o cursor, inclusive, vem completa sem ele', () async {
+    // Como o servidor responde: o cursor conta no limite.
+    final all = [
+      for (var i = 0; i < 20; i++) FeedEntry(id: 'p$i', createdAt: i, value: i)
+    ];
+    final feed = ProductFeed<int>(
+        pageSource: (before, limit) {
+          final upTo = [
+            for (final e in all)
+              if (before == null || e.compareTo(before) <= 0) e
+          ];
+          final size = before == null ? limit : limit + 1;
+          final page =
+              upTo.length > size ? upTo.sublist(upTo.length - size) : upTo;
+          return Stream.value(pageBefore(before, page));
+        },
+        itemSource: (_) => const Stream.empty());
+    final counts = <int>[];
+    while (feed.hasMore) {
+      feed.loadMore();
+      await Future<void>.delayed(Duration.zero);
+      counts.add(feed.values.length);
+    }
+    expect(counts, [6, 12, 18, 20]);
+    feed.dispose();
+  });
+
   testWidgets('categorias: centralizadas no computador, roláveis no celular',
       (tester) async {
     tester.view.devicePixelRatio = 1;

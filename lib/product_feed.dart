@@ -26,6 +26,11 @@ class FeedEntry<T> implements Comparable<FeedEntry<T>> {
 typedef FeedPageSource<T> = Stream<List<FeedEntry<T>>> Function(
     FeedEntry<T>? before, int limit);
 
+/// Tira [before] de uma página pedida até ele, inclusive.
+List<FeedEntry<T>> pageBefore<T>(
+        FeedEntry<T>? before, List<FeedEntry<T>> page) =>
+    before == null ? page : [...page.where((entry) => entry.id != before.id)];
+
 /// Um único registro, ou nulo se ele não existir mais.
 typedef FeedItemSource<T> = Stream<FeedEntry<T>?> Function(String id);
 
