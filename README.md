@@ -14,7 +14,7 @@ O app abre direto no catálogo. Visitantes veem, pesquisam e abrem anúncios. Pa
 
 O Firebase Authentication mantém a sessão entre aberturas do app. A tela permite criar conta com e-mail e senha, entrar por e-mail e senha, redefinir a senha por e-mail ou continuar com Google. Contas de e-mail precisam confirmar o endereço para acessar a Área administrativa.
 
-O perfil e os favoritos ficam em `users/{uid}`. Anúncios novos guardam esse UID em `ownerId`, permitindo que a pessoa edite os próprios anúncios. Anúncios antigos que usam telefone/número de polícia como `ownerId` continuam no catálogo e podem ser administrados; a associação automática desses anúncios às novas contas ainda não existe.
+O perfil e os favoritos ficam em `users/{uid}`. Anúncios novos guardam esse UID em `ownerId`, permitindo que a pessoa edite os próprios anúncios. Anúncios antigos que usam telefone/número de polícia como `ownerId` continuam no catálogo e podem ser administrados. No primeiro acesso, o app exige um telefone de contato (sem confirmação por SMS) antes de abrir o perfil ou publicar, e passa para a conta os anúncios antigos com esse telefone, com ou sem o nono dígito e o 55. Anúncios que já pertencem a outra conta não mudam. A vinculação depende das regras atuais de `database.rules.json`.
 
 A Área administrativa fica disponível para `maispraticodesenvolvimento@gmail.com`. A tela compara o e-mail autenticado e as regras do banco também conferem esse e-mail para ações administrativas.
 

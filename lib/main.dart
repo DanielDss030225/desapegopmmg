@@ -18,6 +18,7 @@ import 'auth.dart';
 import 'bottom_nav.dart';
 import 'category_icon.dart';
 import 'city_field.dart';
+import 'contact_phone.dart';
 import 'firebase_login.dart';
 import 'guest_contact_sheet.dart';
 import 'layout.dart';
@@ -329,6 +330,7 @@ Future<void> _requestLogin(BuildContext context, String reason,
 Future<void> _enterFirebaseAccount(User user, bool startAnnouncing,
     {bool openProfile = false}) async {
   var data = const <String, Object?>{};
+  var needsPhone = false;
   try {
     final snapshot = await FirebaseDatabase.instance
         .ref('users/${user.uid}')
@@ -336,6 +338,8 @@ Future<void> _enterFirebaseAccount(User user, bool startAnnouncing,
         .timeout(const Duration(seconds: 3));
     final value = snapshot.value;
     if (value is Map) data = Map<String, Object?>.from(value);
+    // No primeiro acesso, começa pela tela que pede o telefone.
+    needsPhone = !isValidContactPhone('${data['phone'] ?? ''}');
   } catch (error) {
     debugPrint('Perfil do Firebase Auth indisponível: $error');
   }
@@ -350,7 +354,7 @@ Future<void> _enterFirebaseAccount(User user, bool startAnnouncing,
         userEmail: user.email ?? '',
         userEmailVerified: user.emailVerified,
         startAnnouncing: startAnnouncing,
-        startOnProfile: openProfile,
+        startOnProfile: openProfile || needsPhone,
       ),
     ),
     (_) => false,
@@ -415,6 +419,56 @@ Future<void> _syncProducts(PoliceUser user) async {
   } catch (error) {
     debugPrint('Anúncios não atualizados: $error');
   }
+}
+
+/// Passa para a conta [uid] os anúncios antigos publicados com o [phone] dela
+/// e atualiza o nome e o telefone nos que já são dela. Devolve quantos foram
+/// vinculados agora. Anúncios que já têm outra conta não são alterados.
+Future<int> _linkAdsByPhone(String uid, String phone, String fallbackName) async {
+  final database = FirebaseDatabase.instance.ref();
+  final variants = phoneVariants(phone);
+  if (variants.isEmpty) return 0;
+  // As regras do banco só liberam anúncios com um destes telefones.
+  await database
+      .child('users/$uid/claimPhones')
+      .set({for (final variant in variants) variant: true});
+  final savedName =
+      (await database.child('users/$uid/displayName').get()).value;
+  final name = '${savedName ?? fallbackName}'.trim();
+  final products = database.child('products');
+  final found = await Future.wait([
+    for (final variant in variants)
+      products.orderByChild('ownerPhone').equalTo(variant).get(),
+    products.orderByChild('ownerId').equalTo(uid).get(),
+  ]);
+  final ads = {
+    for (final snapshot in found)
+      for (final child in snapshot.children)
+        if (child.value case final Map data) child.key!: data
+  };
+  var linked = 0;
+  for (final MapEntry(key: id, value: data) in ads.entries) {
+    final owner = '${data['ownerId'] ?? ''}';
+    final mine = owner == uid;
+    // Só números: telefone ou número de polícia, de antes das contas.
+    if (!mine && !RegExp(r'^[0-9]+$').hasMatch(owner)) continue;
+    final newName = name.length >= 3 ? name : data['ownerName'];
+    if (mine && data['ownerName'] == newName && data['ownerPhone'] == phone) {
+      continue;
+    }
+    final notice = await database.child('notifications/$id').get();
+    await database.update({
+      'products/$id/ownerId': uid,
+      'products/$id/ownerName': newName,
+      'products/$id/ownerPhone': phone,
+      if (notice.exists) ...{
+        'notifications/$id/ownerId': uid,
+        'notifications/$id/ownerName': newName,
+      },
+    });
+    if (!mine) linked++;
+  }
+  return linked;
 }
 
 Future<void> _logout(BuildContext context) async {
@@ -880,7 +934,7 @@ class _LoginScreenState extends State<LoginScreen> {
       subtitle: switch (_step) {
         _LoginStep.identify => _askNumber
             ? 'Este telefone ainda não tem cadastro. Informe seu número de polícia para criar.'
-            : widget.reason ?? 'Informe seu telefone para entrar.',
+            : widget.reason ?? 'Entre com seu e-mail ou Google.',
         _LoginStep.createPassword => 'Crie uma senha para proteger sua conta.',
         _LoginStep.password =>
           'Digite a senha do telefone ${formatPhone(_user!.phone)}.',
@@ -1458,9 +1512,129 @@ class _MainShellState extends State<MainShell> {
   late final NotificationCenter _notifications;
   OverlayEntry? _banner;
 
+  /// Nulo enquanto não se sabe; vazio quando a conta ainda não tem telefone.
+  late String? _phone =
+      isValidContactPhone(widget.userPhone) ? localPhone(widget.userPhone) : null;
+  StreamSubscription<DatabaseEvent>? _phoneSubscription;
+  bool _phoneFailed = false;
+  bool _savingPhone = false;
+  bool _changingPhone = false;
+  bool _announceWhenReady = false;
+  bool _adsLinked = false;
+
+  bool get _hasPhone => _phone?.isNotEmpty ?? false;
+
+  void _listenToPhone() {
+    _phoneSubscription?.cancel();
+    _phoneSubscription = FirebaseDatabase.instance
+        .ref('users/${widget.userId}/phone')
+        .onValue
+        .listen((event) {
+      if (!mounted || _savingPhone) return;
+      final saved = '${event.snapshot.value ?? ''}';
+      _setPhone(isValidContactPhone(saved) ? localPhone(saved) : '');
+    }, onError: (Object _) {
+      if (mounted) setState(() => _phoneFailed = true);
+    });
+  }
+
+  void _setPhone(String phone) {
+    setState(() {
+      _phone = phone;
+      _phoneFailed = false;
+      if (phone.isEmpty && _announceWhenReady) _index = 1;
+    });
+    if (phone.isEmpty) return;
+    if (_index == 1) unawaited(_linkAdsInBackground());
+    if (_announceWhenReady) {
+      _announceWhenReady = false;
+      _announce();
+    }
+  }
+
+  /// Uma vez por abertura: pega também os anúncios que o administrador
+  /// publicou para este telefone depois do cadastro.
+  Future<void> _linkAdsInBackground() async {
+    if (_adsLinked || !_hasPhone || !_isFirebaseAccount) return;
+    _adsLinked = true;
+    try {
+      await _linkAdsByPhone(widget.userId, _phone!, widget.userName);
+    } catch (error) {
+      debugPrint('Anúncios não vinculados: $error');
+    }
+  }
+
+  bool get _isFirebaseAccount =>
+      !_isGuest && FirebaseAuth.instance.currentUser?.uid == widget.userId;
+
+  Future<void> _savePhone(String phone) async {
+    _savingPhone = true;
+    String message;
+    try {
+      await FirebaseDatabase.instance
+          .ref('users/${widget.userId}/phone')
+          .set(phone)
+          .timeout(const Duration(seconds: 15));
+      _adsLinked = true;
+      try {
+        final linked = await _linkAdsByPhone(
+                widget.userId, phone, widget.userName)
+            .timeout(const Duration(seconds: 30));
+        message = switch (linked) {
+          0 => 'Telefone salvo!',
+          1 => 'Telefone salvo! 1 anúncio foi trazido para o seu perfil.',
+          _ => 'Telefone salvo! $linked anúncios foram trazidos para o seu perfil.',
+        };
+      } catch (error) {
+        debugPrint('Anúncios não vinculados: $error');
+        message = 'Telefone salvo, mas não foi possível trazer seus anúncios '
+            'antigos agora. Tentaremos de novo na próxima vez.';
+      }
+    } finally {
+      _savingPhone = false;
+    }
+    if (!mounted) return;
+    _changingPhone = false;
+    _setPhone(phone);
+    _showBaseMessage(context, message);
+  }
+
+  Widget _profileTab() {
+    final phone = _phone;
+    if (phone == null) {
+      return Center(
+        child: _phoneFailed
+            ? Column(mainAxisSize: MainAxisSize.min, children: [
+                const Text('Não foi possível carregar seu perfil.'),
+                TextButton(
+                    onPressed: () {
+                      setState(() => _phoneFailed = false);
+                      _listenToPhone();
+                    },
+                    child: const Text('Tentar novamente')),
+              ])
+            : const CircularProgressIndicator(),
+      );
+    }
+    if (phone.isEmpty || _changingPhone) {
+      return ContactPhoneGate(
+        formatter: BrazilianPhoneInputFormatter(),
+        initialPhone: phone.isEmpty ? '' : formatPhone(phone),
+        onSave: _savePhone,
+        onCancel: phone.isEmpty
+            ? null
+            : () => setState(() => _changingPhone = false),
+        onLogout: phone.isEmpty ? () => _logout(context) : null,
+      );
+    }
+    if (_profile?.userPhone != phone) _profile = _buildProfile(phone);
+    return _profile!;
+  }
+
   @override
   void initState() {
     super.initState();
+    if (_isFirebaseAccount) _listenToPhone();
     if (widget.startAnnouncing) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _announce();
@@ -1521,6 +1695,7 @@ class _MainShellState extends State<MainShell> {
 
   @override
   void dispose() {
+    _phoneSubscription?.cancel();
     _removeBanner();
     _notifications.dispose();
     super.dispose();
@@ -1528,16 +1703,22 @@ class _MainShellState extends State<MainShell> {
 
   // Uma única instância: assim o perfil não busca tudo de novo a cada letra
   // digitada na pesquisa.
-  late final _profile = ProfileScreen(
+  ProfileScreen? _profile;
+
+  ProfileScreen _buildProfile(String phone) => ProfileScreen(
       userId: widget.userId,
       userName: widget.userName,
-      userPhone: widget.userPhone,
+      userPhone: phone,
+      onChangePhone: _isFirebaseAccount
+          ? () => setState(() => _changingPhone = true)
+          : null,
       userUnit: widget.userUnit,
       userEmail: widget.userEmail,
       userEmailVerified: widget.userEmailVerified);
 
   /// Ao vir do perfil, o catálogo recomeça do zero, com o carregamento inicial.
   void _showCatalog() {
+    _announceWhenReady = false;
     if (_index == 0) return;
     setState(() {
       _index = 0;
@@ -1554,11 +1735,12 @@ class _MainShellState extends State<MainShell> {
 
   void _showProfile() {
     if (_isGuest) {
-      _requestLogin(context, 'Informe seu telefone para entrar.');
+      _requestLogin(context, 'Entre com seu e-mail ou Google.');
       return;
     }
     _header.currentState?.close();
     setState(() => _index = 1);
+    unawaited(_linkAdsInBackground());
   }
 
   void _showFavorites() => Navigator.of(context).push(MaterialPageRoute(
@@ -1616,8 +1798,14 @@ class _MainShellState extends State<MainShell> {
   void _announce() async {
     if (_isGuest) {
       await _requestLogin(
-          context, 'Para anunciar, entre com seu número de telefone.',
+          context, 'Para anunciar, entre com seu e-mail ou Google.',
           announce: true);
+      return;
+    }
+    if (!_hasPhone) {
+      // O formulário abre sozinho depois que o telefone for informado.
+      _announceWhenReady = true;
+      if (_phone != null || _phoneFailed) setState(() => _index = 1);
       return;
     }
     final made = await showAdaptiveModal<bool>(
@@ -1626,7 +1814,7 @@ class _MainShellState extends State<MainShell> {
       builder: (_) => AddProductSheet(
           userId: widget.userId,
           userName: widget.userName,
-          userPhone: widget.userPhone),
+          userPhone: _phone!),
     );
     if (made == true && mounted) setState(() {});
   }
@@ -1672,7 +1860,7 @@ class _MainShellState extends State<MainShell> {
                     userName: widget.userName,
                     query: _query,
                   ),
-                  if (!_isGuest) _profile,
+                  if (!_isGuest) _profileTab(),
                 ],
               ),
             ),
@@ -2080,7 +2268,9 @@ class ProfileScreen extends StatefulWidget {
       this.userEmail = '',
       this.userEmailVerified = false,
       this.userUnit = '',
+      this.onChangePhone,
       super.key});
+  final VoidCallback? onChangePhone;
   final String userId;
   final String userName, userPhone, userUnit;
   final String userEmail;
@@ -2204,12 +2394,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
         _savedName = name;
       });
       if (nameChanged) {
-        unawaited(_syncProducts(PoliceUser(
-          number: widget.userId,
-          name: name,
-          phone: onlyDigits(widget.userPhone),
-          unit: unit,
-        )));
+        unawaited(_linkAdsByPhone(widget.userId, widget.userPhone, name)
+            .then<void>((_) {}, onError: (Object error) {
+          debugPrint('Anúncios não atualizados: $error');
+        }));
       }
       _showBaseMessage(context, 'Dados salvos com sucesso!');
     } on FirebaseException catch (error) {
@@ -2361,6 +2549,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
         const SizedBox(height: 10),
         _infoRow('E-mail da conta', widget.userEmail),
         _infoRow('Telefone / WhatsApp', formatPhone(widget.userPhone)),
+        if (widget.onChangePhone != null)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+                onPressed: widget.onChangePhone,
+                child: const Text('Alterar telefone')),
+          ),
         const SizedBox(height: 4),
         _editableRow(
           'Nome completo',

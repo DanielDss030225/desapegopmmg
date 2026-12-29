@@ -7,11 +7,11 @@
     "products": {
       ".read": true,
       "$productId": {
-        ".write": "auth != null && ((auth.token.email_verified === true && auth.token.email === 'maispraticodesenvolvimento@gmail.com') || data.child('ownerId').val() === auth.uid || (!data.exists() && newData.child('ownerId').val() === auth.uid))",
+        ".write": "auth != null && ((auth.token.email_verified === true && auth.token.email === 'maispraticodesenvolvimento@gmail.com') || data.child('ownerId').val() === auth.uid || (!data.exists() && newData.child('ownerId').val() === auth.uid) || (data.child('ownerId').isString() && data.child('ownerId').val().matches(/^[0-9]+$/) && newData.child('ownerId').val() === auth.uid && data.child('ownerPhone').isString() && newData.parent().parent().child('users/' + auth.uid + '/claimPhones/' + data.child('ownerPhone').val()).exists()))",
         "viewsCount": { ".write": true },
         "favoriteClicks": { ".write": "auth != null" }
       },
-      ".indexOn": ["ownerId", "createdAt", "category"]
+      ".indexOn": ["ownerId", "ownerPhone", "createdAt", "category"]
     },
     "productImages": {
       ".read": true,
@@ -22,7 +22,7 @@
     "notifications": {
       ".read": true,
       "$notificationId": {
-        ".write": "auth != null && ((auth.token.email_verified === true && auth.token.email === 'maispraticodesenvolvimento@gmail.com') || data.child('ownerId').val() === auth.uid || (!data.exists() && newData.child('ownerId').val() === auth.uid))"
+        ".write": "auth != null && ((auth.token.email_verified === true && auth.token.email === 'maispraticodesenvolvimento@gmail.com') || data.child('ownerId').val() === auth.uid || (!data.exists() && newData.child('ownerId').val() === auth.uid) || (data.child('ownerId').isString() && data.child('ownerId').val().matches(/^[0-9]+$/) && newData.child('ownerId').val() === auth.uid && newData.parent().parent().child('products/' + $notificationId + '/ownerId').val() === auth.uid))"
       },
       ".indexOn": ["createdAt"]
     },
