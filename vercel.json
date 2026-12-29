@@ -1,6 +1,13 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
+  "rewrites": [
+    {
+      "source": "/",
+      "has": [{ "type": "query", "key": "produto" }],
+      "destination": "/api/product-preview"
+    }
+  ],
   "installCommand": "git clone https://github.com/flutter/flutter.git --depth 1 --branch 3.44.2 .flutter-sdk && .flutter-sdk/bin/flutter config --no-analytics",
   "buildCommand": ".flutter-sdk/bin/flutter build web --release",
   "outputDirectory": "build/web"
