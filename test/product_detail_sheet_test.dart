@@ -118,6 +118,45 @@ void main() {
         home: Scaffold(body: ProductDetailSheet(product: product))));
     expect(find.text('1 curtida'), findsOneWidget);
     expect(find.text('42 visualizações'), findsOneWidget);
+    // As barras seguem a mesma escala.
+    await tester.pumpAndSettle();
+    double bar(String label) => tester
+        .widget<FractionallySizedBox>(find.byKey(ValueKey(label)))
+        .widthFactor!;
+    expect(bar('visualizações'), 1);
+    expect(bar('curtida'), closeTo(1 / 42, .001));
+    // Quem já entrou não vê o convite para fazer login.
+    expect(find.text('Você é o dono deste anúncio?'), findsNothing);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('visitante: convite ao dono do anúncio leva à entrada',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    var logins = 0;
+    for (final (size, wide) in [
+      (const Size(360, 1000), false),
+      (const Size(1280, 860), true)
+    ]) {
+      tester.view.physicalSize = size;
+      await tester.pumpWidget(MaterialApp(
+          home: Scaffold(
+              body: ProductDetailSheet(
+                  product: const Product(
+                      id: '1',
+                      title: 'Sem acessos',
+                      category: 'Outros',
+                      price: 0,
+                      city: '',
+                      ownerId: 'u1'),
+                  fullScreen: wide,
+                  onOwnerLogin: () => logins++))));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Faça login para gerenciá-lo'));
+      await tester.tap(find.text('Faça login para gerenciá-lo'));
+      expect(tester.takeException(), isNull);
+    }
+    expect(logins, 2);
   });
 }

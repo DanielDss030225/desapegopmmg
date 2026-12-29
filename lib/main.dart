@@ -27,6 +27,7 @@ import 'municipios_mg.dart';
 import 'notifications.dart';
 import 'product_feed.dart';
 import 'product_images.dart';
+import 'product_stats.dart';
 import 'registration.dart';
 import 'side_panel.dart';
 import 'skeleton.dart';
@@ -315,17 +316,18 @@ Widget _shellFor(PoliceUser user, {bool startAnnouncing = false}) => MainShell(
 const _guestShell = MainShell(userId: '', userName: '', userPhone: '');
 
 Future<void> _requestLogin(BuildContext context, String reason,
-        {bool announce = false}) =>
+        {bool announce = false, bool openProfile = false}) =>
     Navigator.of(context).push(MaterialPageRoute(
         builder: (_) => FirebaseLoginScreen(
               reason: reason,
               announce: announce,
               onAuthenticated: (user, startAnnouncing) =>
-                  _enterFirebaseAccount(user, startAnnouncing),
+                  _enterFirebaseAccount(user, startAnnouncing,
+                      openProfile: openProfile),
             )));
 
-Future<void> _enterFirebaseAccount(
-    User user, bool startAnnouncing) async {
+Future<void> _enterFirebaseAccount(User user, bool startAnnouncing,
+    {bool openProfile = false}) async {
   var data = const <String, Object?>{};
   try {
     final snapshot = await FirebaseDatabase.instance
@@ -348,6 +350,7 @@ Future<void> _enterFirebaseAccount(
         userEmail: user.email ?? '',
         userEmailVerified: user.emailVerified,
         startAnnouncing: startAnnouncing,
+        startOnProfile: openProfile,
       ),
     ),
     (_) => false,
@@ -1428,6 +1431,7 @@ class MainShell extends StatefulWidget {
       this.userEmail = '',
       this.userEmailVerified = false,
       this.startAnnouncing = false,
+      this.startOnProfile = false,
       super.key});
 
   /// O [userId] vazio indica um visitante.
@@ -1435,12 +1439,15 @@ class MainShell extends StatefulWidget {
   final String userEmail;
   final bool userEmailVerified;
   final bool startAnnouncing;
+
+  /// Abre no perfil, onde ficam os anúncios da pessoa.
+  final bool startOnProfile;
   @override
   State<MainShell> createState() => _MainShellState();
 }
 
 class _MainShellState extends State<MainShell> {
-  int _index = 0;
+  late int _index = widget.startOnProfile ? 1 : 0;
   late final _isGuest = widget.userId.isEmpty;
   String _query = '';
   // Trocar este número recria as telas, que buscam os dados de novo.
@@ -3715,12 +3722,17 @@ class Product {
 }
 
 Future<void> _showProductSheet(BuildContext context, Product product) {
+  final onOwnerLogin = FirebaseAuth.instance.currentUser != null
+      ? null
+      : () => _requestLogin(context, 'Entre para gerenciar seu anúncio.',
+          openProfile: true);
   if (isWideLayout(context)) {
     return showDialog<void>(
       context: context,
       builder: (_) => Dialog.fullscreen(
         backgroundColor: _paper,
-        child: ProductDetailSheet(product: product, fullScreen: true),
+        child: ProductDetailSheet(
+            product: product, fullScreen: true, onOwnerLogin: onOwnerLogin),
       ),
     ).whenComplete(() => unawaited(_incrementProductView(product)));
   }
@@ -3729,7 +3741,8 @@ Future<void> _showProductSheet(BuildContext context, Product product) {
     // O próprio ProductDetailSheet desenha o fundo e os cantos.
     backgroundColor: Colors.transparent,
     elevation: 0,
-    builder: (_) => ProductDetailSheet(product: product),
+    builder: (_) =>
+        ProductDetailSheet(product: product, onOwnerLogin: onOwnerLogin),
   ).whenComplete(() => unawaited(_incrementProductView(product)));
 }
 
@@ -4200,9 +4213,15 @@ class ProductCard extends StatelessWidget {
 
 class ProductDetailSheet extends StatelessWidget {
   const ProductDetailSheet(
-      {required this.product, this.fullScreen = false, super.key});
+      {required this.product,
+      this.fullScreen = false,
+      this.onOwnerLogin,
+      super.key});
   final Product product;
   final bool fullScreen;
+
+  /// Leva o dono do anúncio à entrada; nulo para quem já está conectado.
+  final VoidCallback? onOwnerLogin;
 
   Future<void> _contact(BuildContext context) async {
     if (!context.mounted) return;
@@ -4351,14 +4370,6 @@ class ProductDetailSheet extends StatelessWidget {
                         style: const TextStyle(color: _muted)))
               ]),
             ],
-            const SizedBox(height: 14),
-            Wrap(spacing: 18, runSpacing: 8, children: [
-              _stat(Icons.favorite_outline, _coral, product.favoriteClicks,
-                  'curtida', 'curtidas'),
-              // Soma a visualização registrada ao abrir o modal.
-              _stat(Icons.visibility_outlined, _muted, product.viewsCount + 1,
-                  'visualização', 'visualizações'),
-            ]),
             if (product.description.trim().isNotEmpty) ...[
               const SizedBox(height: 20),
               const Text('Descrição',
@@ -4370,18 +4381,18 @@ class ProductDetailSheet extends StatelessWidget {
                   style:
                       const TextStyle(color: _ink, fontSize: 15, height: 1.4)),
             ],
+            const SizedBox(height: 22),
+            ProductStatsChart(
+                // Inclui esta visualização, que só é gravada ao fechar.
+                views: product.viewsCount + 1,
+                likes: product.favoriteClicks),
+            if (onOwnerLogin case final onTap?) ...[
+              const SizedBox(height: 20),
+              OwnerLoginButton(onTap: onTap),
+            ],
           ],
         ),
       );
-
-  Widget _stat(IconData icon, Color color, int count, String singular,
-          String plural) =>
-      Row(mainAxisSize: MainAxisSize.min, children: [
-        Icon(icon, color: color),
-        const SizedBox(width: 6),
-        Text('$count ${count == 1 ? singular : plural}',
-            style: const TextStyle(color: _muted)),
-      ]);
 
   Widget _detailTag(String label, Color color) => Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
