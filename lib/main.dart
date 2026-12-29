@@ -1665,6 +1665,31 @@ class _MainShellState extends State<MainShell> {
       saveSeenAt: seen == null ? GuestNotifications.saveSeenAt : seen.set,
       onNew: _showBanner,
     );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_openSharedProductFromUrl());
+    });
+  }
+
+  Future<void> _openSharedProductFromUrl() async {
+    final productId =
+        (Uri.base.queryParameters['produto'] ?? '').trim();
+    if (productId.isEmpty) return;
+    try {
+      final snapshot = await FirebaseDatabase.instance
+          .ref('products/$productId')
+          .get()
+          .timeout(const Duration(seconds: 12));
+      if (!mounted) return;
+      if (!snapshot.exists || snapshot.value is! Map) {
+        _showBaseMessage(context, 'Este anúncio não está mais disponível.');
+        return;
+      }
+      await _showProductSheet(context, _productFrom(snapshot));
+    } catch (_) {
+      if (mounted) {
+        _showBaseMessage(context, 'Não foi possível abrir este anúncio.');
+      }
+    }
   }
 
   void _showBanner(AppNotification notification) {
@@ -1859,6 +1884,10 @@ class _MainShellState extends State<MainShell> {
                     userId: widget.userId,
                     userName: widget.userName,
                     query: _query,
+                    onFilterSelected: () {
+                      _header.currentState?.close();
+                      if (_query.isNotEmpty) setState(() => _query = '');
+                    },
                   ),
                   if (!_isGuest) _profileTab(),
                 ],
@@ -1959,9 +1988,11 @@ class CatalogScreen extends StatefulWidget {
   const CatalogScreen(
       {required this.userId,
       required this.userName,
+      required this.onFilterSelected,
       this.query = '',
       super.key});
   final String userId, userName, query;
+  final VoidCallback onFilterSelected;
   @override
   State<CatalogScreen> createState() => _CatalogScreenState();
 }
@@ -2177,7 +2208,10 @@ class _CatalogScreenState extends State<CatalogScreen> {
                   ChoiceChip(
                     label: Text(option),
                     selected: selected == option,
-                    onSelected: (_) => setState(() => onSelected(option)),
+                    onSelected: (_) {
+                      widget.onFilterSelected();
+                      setState(() => onSelected(option));
+                    },
                     selectedColor: _teal,
                     labelStyle: TextStyle(
                         color: selected == option ? Colors.white : _ink,
@@ -2192,6 +2226,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
       );
 
   void _openCategory(String category) {
+    widget.onFilterSelected();
     if (category == _category) return;
     setState(() => _category = category);
     if (_feed.firstLoad) _feed.loadMore();
@@ -4626,6 +4661,20 @@ class ProductDetailSheet extends StatelessWidget {
     }
   }
 
+  Future<void> _share(BuildContext context) async {
+    final query = Map<String, String>.from(Uri.base.queryParameters)
+      ..['produto'] = product.id;
+    final link = Uri.base.replace(queryParameters: query).toString();
+    try {
+      await Clipboard.setData(ClipboardData(text: link));
+      if (context.mounted) _showBaseMessage(context, 'Link do anúncio copiado.');
+    } catch (_) {
+      if (context.mounted) {
+        _showBaseMessage(context, 'Não foi possível copiar o link.');
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) => fullScreen
       ? _desktopContent(context)
@@ -4661,11 +4710,18 @@ class ProductDetailSheet extends StatelessWidget {
             child: Column(children: [
               Align(
                 alignment: Alignment.centerRight,
-                child: IconButton(
-                  tooltip: 'Fechar anúncio',
-                  onPressed: () => Navigator.of(context).pop(),
-                  icon: const Icon(Icons.close),
-                ),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  IconButton(
+                    tooltip: 'Compartilhar anúncio',
+                    onPressed: () => _share(context),
+                    icon: const Icon(Icons.share_outlined),
+                  ),
+                  IconButton(
+                    tooltip: 'Fechar anúncio',
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.close),
+                  ),
+                ]),
               ),
               Expanded(child: SingleChildScrollView(child: _details(context))),
               Padding(
@@ -4797,15 +4853,26 @@ class ProductDetailSheet extends StatelessWidget {
                     Positioned(
                       top: 8,
                       right: 8,
-                      child: IconButton.filled(
-                        tooltip: 'Fechar anúncio',
-                        onPressed: () => Navigator.of(context).pop(),
-                        style: IconButton.styleFrom(
-                          backgroundColor: Colors.white.withOpacity(.94),
-                          foregroundColor: _ink,
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        IconButton.filled(
+                          tooltip: 'Compartilhar anúncio',
+                          onPressed: () => _share(context),
+                          style: IconButton.styleFrom(
+                            backgroundColor: Colors.white.withOpacity(.94),
+                            foregroundColor: _ink,
+                          ),
+                          icon: const Icon(Icons.share_outlined),
                         ),
-                        icon: const Icon(Icons.close),
-                      ),
+                        IconButton.filled(
+                          tooltip: 'Fechar anúncio',
+                          onPressed: () => Navigator.of(context).pop(),
+                          style: IconButton.styleFrom(
+                            backgroundColor: Colors.white.withOpacity(.94),
+                            foregroundColor: _ink,
+                          ),
+                          icon: const Icon(Icons.close),
+                        ),
+                      ]),
                     ),
                   ]),
                   _details(context),
