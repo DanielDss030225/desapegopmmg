@@ -397,7 +397,7 @@ class _FirebaseLoginScreenState extends State<FirebaseLoginScreen> {
                                   fontSize: 34,
                                   fontWeight: FontWeight.w800)),
                           SizedBox(height: 8),
-                          Text('Compra, venda e desapego entre colegas.',
+                          Text('Compra, venda e desapego entre policiais.',
                               textAlign: TextAlign.center,
                               style:
                                   TextStyle(color: Colors.white, fontSize: 17)),

@@ -48,7 +48,7 @@ module.exports = async function handler(req, res) {
     }
     const product = data && typeof data === 'object' ? data : null;
     const title = product ? String(product.title || 'Anúncio') : 'Desapego PMMG';
-    const description = product ? descriptionFor(product) : 'Compra, venda e desapego entre colegas.';
+    const description = product ? descriptionFor(product) : 'Compra, venda e desapego entre policiais.';
     const url = `${publicOrigin}/?produto=${encodeURIComponent(id)}`;
     const imageUrl = product && product.imageBase64
       ? `${publicOrigin}/api/product-preview?produto=${encodeURIComponent(id)}&image=1&v=${encodeURIComponent(product.imagesRevision || 0)}`
