@@ -3464,44 +3464,23 @@ class _AdminScreenState extends State<AdminScreen> {
         .where((product) => _selectedProductIds.contains(product.id))
         .toList();
     if (selected.isEmpty) return;
-    final accessLink = Uri.base.hasAuthority ? Uri.base.origin : '';
-    final noun = selected.length == 1 ? 'O produto' : 'Os produtos';
-    final message = [
-      'Olá! $noun abaixo ${selected.length == 1 ? 'já foi cadastrado' : 'já foram cadastrados'} no Desapego PMMG:',
-      '',
-      for (final product in selected)
-        '• ${product.title} (${product.isBuying ? 'Comprando' : 'Vendendo'})',
-      '',
-      if (accessLink.isNotEmpty) 'Confira no sistema: $accessLink',
-    ].join('\n');
-    await showDialog<void>(
+    final result = await showDialog<({String message, bool openWhatsApp})>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Mensagem para o WhatsApp'),
-        content: SelectableText(message),
-        actions: [
-          TextButton.icon(
-            onPressed: () async {
-              await Clipboard.setData(ClipboardData(text: message));
-              if (dialogContext.mounted) Navigator.pop(dialogContext);
-              if (mounted) _showBaseMessage(context, 'Mensagem copiada.');
-            },
-            icon: const Icon(Icons.copy_outlined),
-            label: const Text('Copiar mensagem'),
-          ),
-          FilledButton.icon(
-            onPressed: () async {
-              Navigator.pop(dialogContext);
-              final uri = Uri.parse(
-                  'https://wa.me/?text=${Uri.encodeComponent(message)}');
-              await _openLink(context, uri);
-            },
-            icon: const Icon(Icons.chat_outlined),
-            label: const Text('Abrir WhatsApp'),
-          ),
-        ],
-      ),
+      builder: (_) => _AdminWhatsAppComposer(products: selected),
     );
+    if (result == null || !mounted) return;
+    if (result.openWhatsApp) {
+      await _openLink(context, Uri.https('wa.me', '/', {'text': result.message}));
+    } else {
+      try {
+        await Clipboard.setData(ClipboardData(text: result.message));
+        if (mounted) _showBaseMessage(context, 'Mensagem copiada.');
+      } catch (_) {
+        if (mounted) {
+          _showBaseMessage(context, 'Não foi possível copiar a mensagem.');
+        }
+      }
+    }
   }
 
   Future<void> _deleteProduct(BuildContext context, Product product) async {
@@ -3722,6 +3701,115 @@ class _AdminScreenState extends State<AdminScreen> {
       ),
     );
   }
+}
+
+class _AdminWhatsAppComposer extends StatefulWidget {
+  const _AdminWhatsAppComposer({required this.products});
+  final List<Product> products;
+
+  @override
+  State<_AdminWhatsAppComposer> createState() => _AdminWhatsAppComposerState();
+}
+
+class _AdminWhatsAppComposerState extends State<_AdminWhatsAppComposer> {
+  late String _productId = widget.products.first.id;
+  late final _message = TextEditingController(
+    text: _messageFor(widget.products.first),
+  );
+  final _drafts = <String, String>{};
+
+  Product get _product =>
+      widget.products.firstWhere((item) => item.id == _productId);
+
+  String _messageFor(Product product) {
+    final views = product.viewsCount;
+    final viewLabel = views == 1 ? 'visualização' : 'visualizações';
+    final link =
+        Uri.https('www.desapegopmmg.com.br', '/', {'produto': product.id});
+    return [
+      'Esse produto alcançou $views $viewLabel! Confira:',
+      link.toString(),
+      '',
+      'Publique seus anúncios direto no sistema e receba visualizações externas de diversos policiais!',
+    ].join('\n');
+  }
+
+  void _selectProduct(String? id) {
+    if (id == null || id == _productId) return;
+    _drafts[_productId] = _message.text;
+    setState(() {
+      _productId = id;
+      _message.text = _drafts[id] ?? _messageFor(_product);
+      _message.selection = TextSelection.collapsed(offset: _message.text.length);
+    });
+  }
+
+  @override
+  void dispose() {
+    _message.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: const Text('Mensagem para o WhatsApp'),
+        content: SizedBox(
+          width: 500,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            if (widget.products.length > 1) ...[
+              DropdownButtonFormField<String>(
+                initialValue: _productId,
+                decoration: const InputDecoration(labelText: 'Anúncio'),
+                items: [
+                  for (final product in widget.products)
+                    DropdownMenuItem(
+                      value: product.id,
+                      child: Text(product.title,
+                          maxLines: 1, overflow: TextOverflow.ellipsis),
+                    ),
+                ],
+                onChanged: _selectProduct,
+              ),
+              const SizedBox(height: 12),
+            ],
+            TextField(
+              controller: _message,
+              minLines: 6,
+              maxLines: 12,
+              onChanged: (value) => _drafts[_productId] = value,
+              decoration: const InputDecoration(
+                labelText: 'Mensagem',
+                alignLabelWithHint: true,
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ]),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancelar'),
+          ),
+          TextButton.icon(
+            onPressed: () {
+              final message = _message.text.trim();
+              if (message.isEmpty) return;
+              Navigator.pop(context, (message: message, openWhatsApp: false));
+            },
+            icon: const Icon(Icons.copy_outlined),
+            label: const Text('Copiar'),
+          ),
+          FilledButton.icon(
+            onPressed: () {
+              final message = _message.text.trim();
+              if (message.isEmpty) return;
+              Navigator.pop(context, (message: message, openWhatsApp: true));
+            },
+            icon: const Icon(Icons.chat_outlined),
+            label: const Text('Abrir WhatsApp'),
+          ),
+        ],
+      );
 }
 
 class AdminCategoriesPanel extends StatefulWidget {
