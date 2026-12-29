@@ -1737,7 +1737,14 @@ class CatalogScreen extends StatefulWidget {
 
 class _CatalogScreenState extends State<CatalogScreen> {
   final _scroll = ScrollController();
-  final _feed = _createProductFeed();
+  // Uma lista por categoria, criada quando ela é aberta pela primeira vez.
+  final _feeds = <String, ProductFeed<Product>>{};
+  ProductFeed<Product> get _feed => _feeds.putIfAbsent(
+      _category,
+      () =>
+          _createProductFeed(category: _category == 'Todos' ? null : _category)
+            ..pageSize = _pageSize);
+  int _pageSize = feedPageSize;
   bool _started = false;
   String _category = 'Todos';
   final Set<String> _favorites = {};
@@ -1805,7 +1812,10 @@ class _CatalogScreenState extends State<CatalogScreen> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _feed.pageSize = gridPageSize(context);
+    _pageSize = gridPageSize(context);
+    for (final feed in _feeds.values) {
+      feed.pageSize = _pageSize;
+    }
     if (!_started) {
       _started = true;
       _feed.loadMore();
@@ -1824,7 +1834,9 @@ class _CatalogScreenState extends State<CatalogScreen> {
   @override
   void dispose() {
     _scroll.dispose();
-    _feed.dispose();
+    for (final feed in _feeds.values) {
+      feed.dispose();
+    }
     _favoritesSubscription?.cancel();
     _categoriesSubscription?.cancel();
     super.dispose();
@@ -1860,6 +1872,12 @@ class _CatalogScreenState extends State<CatalogScreen> {
 
   Future<void> _showProduct(BuildContext context, Product product) {
     return _showProductSheet(context, product);
+  }
+
+  void _openCategory(String category) {
+    if (category == _category) return;
+    setState(() => _category = category);
+    if (_feed.firstLoad) _feed.loadMore();
   }
 
   bool _retryFeedWhenScrolled(ScrollNotification notification) {
@@ -1928,8 +1946,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
                                 final iconColor =
                                     selected ? Colors.white : _teal;
                                 return InkWell(
-                                  onTap: () =>
-                                      setState(() => _category = value),
+                                  onTap: () => _openCategory(value),
                                   borderRadius: BorderRadius.circular(16),
                                   child: SizedBox(
                                       width: 70,
@@ -3765,11 +3782,12 @@ Future<void> _setFavoriteState(
 List<Product> _productsFrom(DataSnapshot snap) =>
     snap.children.map(_productFrom).toList();
 
-FeedEntry<Product> _feedEntryFrom(DataSnapshot child) {
+/// Com [byKey], a data fica de fora para a ordem ser a das chaves.
+FeedEntry<Product> _feedEntryFrom(DataSnapshot child, {bool byKey = false}) {
   final createdAt = child.child('createdAt').value;
   return FeedEntry(
       id: child.key ?? '',
-      createdAt: createdAt is num ? createdAt : null,
+      createdAt: !byKey && createdAt is num ? createdAt : null,
       value: child.value is Map ? _productFrom(child) : null);
 }
 
@@ -3779,23 +3797,41 @@ FeedEntry<Product> _feedEntryFrom(DataSnapshot child) {
 /// Não usa `endBefore`: o servidor conta o próprio [before] no limite e ele é
 /// descartado depois. Toda página vinha com um item a menos, e o app entendia
 /// que a lista tinha acabado. Aqui pedimos um a mais e o tiramos nós mesmos.
+///
+/// Com [category], busca só os anúncios dela, em vez de percorrer a lista toda.
+/// Dentro da categoria o banco ordena pela chave, que segue a ordem de criação.
 Stream<List<FeedEntry<Product>>> productsPage(
-    FeedEntry<Product>? before, int limit) {
-  Query query =
-      FirebaseDatabase.instance.ref('products').orderByChild('createdAt');
-  if (before != null) query = query.endAt(before.createdAt, key: before.id);
+    FeedEntry<Product>? before, int limit,
+    {String? category}) {
+  final products = FirebaseDatabase.instance.ref('products');
+  Query query;
+  if (category != null) {
+    query = products.orderByChild('category').startAt(category);
+    query = before == null
+        ? query.endAt(category)
+        : query.endAt(category, key: before.id);
+  } else {
+    query = products.orderByChild('createdAt');
+    if (before != null) query = query.endAt(before.createdAt, key: before.id);
+  }
   return query.limitToLast(before == null ? limit : limit + 1).onValue.map(
-      (event) => pageBefore(before,
-          event.snapshot.children.map(_feedEntryFrom).toList()));
+      (event) => pageBefore(before, [
+            for (final child in event.snapshot.children)
+              _feedEntryFrom(child, byKey: category != null)
+          ]));
 }
 
-ProductFeed<Product> _createProductFeed() => ProductFeed<Product>(
-      pageSource: productsPage,
+ProductFeed<Product> _createProductFeed({String? category}) =>
+    ProductFeed<Product>(
+      pageSource: (before, limit) =>
+          productsPage(before, limit, category: category),
       itemSource: (id) => FirebaseDatabase.instance
           .ref('products/$id')
           .onValue
           .map((event) =>
-              event.snapshot.exists ? _feedEntryFrom(event.snapshot) : null),
+              event.snapshot.exists
+              ? _feedEntryFrom(event.snapshot, byKey: category != null)
+              : null),
     );
 
 Product _productFrom(DataSnapshot child) {

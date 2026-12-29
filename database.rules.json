@@ -11,7 +11,7 @@
         "viewsCount": { ".write": true },
         "favoriteClicks": { ".write": "auth != null" }
       },
-      ".indexOn": ["ownerId", "createdAt"]
+      ".indexOn": ["ownerId", "createdAt", "category"]
     },
     "productImages": {
       ".read": true,
