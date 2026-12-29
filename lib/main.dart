@@ -1919,6 +1919,42 @@ class Brand extends StatelessWidget {
   }
 }
 
+String _normalizeSearchText(String value) {
+  var normalized = value.toLowerCase();
+  const replacements = <String, String>{
+    'á': 'a',
+    'à': 'a',
+    'â': 'a',
+    'ã': 'a',
+    'ä': 'a',
+    'é': 'e',
+    'è': 'e',
+    'ê': 'e',
+    'ë': 'e',
+    'í': 'i',
+    'ì': 'i',
+    'î': 'i',
+    'ï': 'i',
+    'ó': 'o',
+    'ò': 'o',
+    'ô': 'o',
+    'õ': 'o',
+    'ö': 'o',
+    'ú': 'u',
+    'ù': 'u',
+    'û': 'u',
+    'ü': 'u',
+    'ç': 'c',
+  };
+  for (final entry in replacements.entries) {
+    normalized = normalized.replaceAll(entry.key, entry.value);
+  }
+  return normalized
+      .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
+      .trim()
+      .replaceAll(RegExp(r'\s+'), ' ');
+}
+
 class CatalogScreen extends StatefulWidget {
   const CatalogScreen(
       {required this.userId,
@@ -1942,6 +1978,10 @@ class _CatalogScreenState extends State<CatalogScreen> {
   int _pageSize = feedPageSize;
   bool _started = false;
   String _category = 'Todos';
+  String _listingFilter = 'Todos';
+  String _priceFilter = 'Todos';
+  String _conditionFilter = 'Todos';
+  final Map<String, ({String source, String normalized})> _searchIndex = {};
   final Set<String> _favorites = {};
   final Set<String> _favoriteBusy = {};
   StreamSubscription<DatabaseEvent>? _favoritesSubscription;
@@ -2069,6 +2109,88 @@ class _CatalogScreenState extends State<CatalogScreen> {
     return _showProductSheet(context, product);
   }
 
+  String _indexedSearchText(Product product) {
+    final source =
+        '${product.title} ${product.description} ${product.category} ${product.city}';
+    final cached = _searchIndex[product.id];
+    if (cached?.source == source) return cached!.normalized;
+    final normalized = _normalizeSearchText(source);
+    _searchIndex[product.id] = (source: source, normalized: normalized);
+    return normalized;
+  }
+
+  int _relevance(Product product, String query, List<String> terms) {
+    final title = _normalizeSearchText(product.title);
+    final words = title.split(' ');
+    var score = title == query
+        ? 1000
+        : title.startsWith(query)
+            ? 800
+            : 0;
+    for (final term in terms) {
+      if (words.any((word) => word == term)) {
+        score += 120;
+      } else if (words.any((word) => word.startsWith(term))) {
+        score += 80;
+      } else if (title.contains(term)) {
+        score += 45;
+      } else if (_normalizeSearchText(product.description).contains(term)) {
+        score += 20;
+      } else if (_normalizeSearchText(product.category).contains(term)) {
+        score += 10;
+      }
+    }
+    return score;
+  }
+
+  bool _matchesPrice(Product product) => switch (_priceFilter) {
+        'Até R\$ 100' => !product.isFree && product.price <= 100,
+        'R\$ 100–500' =>
+          !product.isFree && product.price > 100 && product.price <= 500,
+        'Acima de R\$ 500' => !product.isFree && product.price > 500,
+        _ => true,
+      };
+
+  bool _matchesCondition(Product product) => switch (_conditionFilter) {
+        'Grátis' => product.isFree,
+        'Com preço' => !product.isFree,
+        _ => true,
+      };
+
+  Widget _filterRow(String label, List<String> options, String selected,
+      ValueChanged<String> onSelected) =>
+      Padding(
+        padding: const EdgeInsets.only(bottom: 7),
+        child: Row(children: [
+          SizedBox(
+            width: 48,
+            child: Text(label,
+                style: const TextStyle(
+                    color: _muted, fontSize: 12, fontWeight: FontWeight.w700)),
+          ),
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(children: [
+                for (final option in options) ...[
+                  if (option != options.first) const SizedBox(width: 7),
+                  ChoiceChip(
+                    label: Text(option),
+                    selected: selected == option,
+                    onSelected: (_) => setState(() => onSelected(option)),
+                    selectedColor: _teal,
+                    labelStyle: TextStyle(
+                        color: selected == option ? Colors.white : _ink,
+                        fontSize: 12),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                ],
+              ]),
+            ),
+          ),
+        ]),
+      );
+
   void _openCategory(String category) {
     if (category == _category) return;
     setState(() => _category = category);
@@ -2095,14 +2217,38 @@ class _CatalogScreenState extends State<CatalogScreen> {
             final loading = _feed.firstLoad;
             final failed = _feed.error != null;
             final hasMore = _feed.hasMore && !failed;
-            final filtered = _feed.values.where((p) {
-              final matchCategory =
-                  _category == 'Todos' || p.category == _category;
-              final matchQuery = '${p.title} ${p.city}'
-                  .toLowerCase()
-                  .contains(widget.query.trim().toLowerCase());
-              return !p.isSold && matchCategory && matchQuery;
-            }).toList();
+            final normalizedQuery = _normalizeSearchText(widget.query);
+            final terms = normalizedQuery
+                .split(' ')
+                .where((term) => term.isNotEmpty)
+                .toList();
+            final filtered = _feed.values.where((product) {
+              final matchesCategory =
+                  _category == 'Todos' || product.category == _category;
+              final matchesListing = _listingFilter == 'Todos' ||
+                  (_listingFilter == 'Comprando'
+                      ? product.isBuying
+                      : !product.isBuying);
+              final indexedText = _indexedSearchText(product);
+              final words = indexedText.split(' ');
+              final matchesText = terms.isEmpty ||
+                  terms.every((term) => words.any((word) =>
+                      word.startsWith(term) || word.contains(term)));
+              return !product.isSold &&
+                  matchesCategory &&
+                  matchesListing &&
+                  _matchesPrice(product) &&
+                  _matchesCondition(product) &&
+                  matchesText;
+            }).toList()
+              ..sort((a, b) {
+                if (terms.isNotEmpty) {
+                  final relevance = _relevance(b, normalizedQuery, terms)
+                      .compareTo(_relevance(a, normalizedQuery, terms));
+                  if (relevance != 0) return relevance;
+                }
+                return b.createdAt.compareTo(a.createdAt);
+              });
             // No celular, as categorias rolam de uma borda à outra da tela.
             final edge = isWideLayout(context) ? 0.0 : 20.0;
             return NotificationListener<ScrollNotification>(
@@ -2198,6 +2344,31 @@ class _CatalogScreenState extends State<CatalogScreen> {
                                     color: _ink)),
                           )),
                       const SizedBox(height: 12),
+                      Padding(
+                        padding: EdgeInsets.symmetric(horizontal: edge),
+                        child: Column(children: [
+                          _filterRow(
+                              'Tipo',
+                              const ['Todos', 'Vendendo', 'Comprando'],
+                              _listingFilter,
+                              (value) => _listingFilter = value),
+                          _filterRow(
+                              'Preço',
+                              const [
+                                'Todos',
+                                'Até R\$ 100',
+                                'R\$ 100–500',
+                                'Acima de R\$ 500'
+                              ],
+                              _priceFilter,
+                              (value) => _priceFilter = value),
+                          _filterRow(
+                              'Estado',
+                              const ['Todos', 'Grátis', 'Com preço'],
+                              _conditionFilter,
+                              (value) => _conditionFilter = value),
+                        ]),
+                      ),
                     ])),
               ),
               if (loading)

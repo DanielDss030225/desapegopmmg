@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'layout.dart';
@@ -42,6 +44,7 @@ class AppHeaderState extends State<AppHeader>
   static const _duration = Duration(milliseconds: 280);
   final _text = TextEditingController();
   final _focus = FocusNode();
+  Timer? _searchDebounce;
   late final AnimationController _animation;
   late final CurvedAnimation _curve;
   bool _open = false;
@@ -59,6 +62,7 @@ class AppHeaderState extends State<AppHeader>
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _curve.dispose();
     _animation.dispose();
     _focus.dispose();
@@ -92,6 +96,7 @@ class AppHeaderState extends State<AppHeader>
 
   /// Limpa a pesquisa e, no celular, recolhe o campo.
   void close() {
+    _searchDebounce?.cancel();
     _focus.unfocus();
     if (_open) {
       setState(() => _open = false);
@@ -104,11 +109,22 @@ class AppHeaderState extends State<AppHeader>
   }
 
   void _submitSearch() {
+    _searchDebounce?.cancel();
     final query = _text.text.trim();
     // A pesquisa também funciona quando o campo está aberto no perfil.
     if (query.isNotEmpty) widget.onSearchOpened();
     widget.onSearch(query);
     _focus.unfocus();
+  }
+
+  void _searchChanged(String value) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 350), () {
+      if (!mounted) return;
+      final query = value.trim();
+      if (query.isNotEmpty) widget.onSearchOpened();
+      widget.onSearch(query);
+    });
   }
 
   Widget _logo() => Tooltip(
@@ -139,6 +155,7 @@ class AppHeaderState extends State<AppHeader>
                 builder: (_, __) => TextField(
                   controller: _text,
                   focusNode: _focus,
+                  onChanged: _searchChanged,
                   onSubmitted: (_) => _submitSearch(),
                   textInputAction: TextInputAction.search,
                   decoration: InputDecoration(
@@ -244,6 +261,7 @@ class AppHeaderState extends State<AppHeader>
                               child: TextField(
                                 controller: _text,
                                 focusNode: _focus,
+                                onChanged: _searchChanged,
                                 onSubmitted: (_) => _submitSearch(),
                                 textInputAction: TextInputAction.search,
                                 decoration: InputDecoration(
